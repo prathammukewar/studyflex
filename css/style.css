@@ -563,6 +563,17 @@ th[data-tip], .counts span[data-tip] {
 .welcome { border-left: 3px solid var(--accent); margin-bottom: 1rem; }
 .welcome p { max-width: 64ch; }
 .welcome-row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
+.welcome-ask { font-weight: 600; margin-bottom: 0.5rem; }
+.welcome .welcome-row { max-width: none; }
+#welcome-decks button { font-size: 0.95rem; padding: 0.6em 1.4em; }
+.lock-group[hidden] { display: none; }
+
+.deck-chips { display: flex; gap: 0.5rem 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+.deck-chip { display: inline-flex; }
+.deck-chip button { border-radius: 8px 0 0 8px; }
+.deck-chip button + button { border-radius: 0 8px 8px 0; border-left: none; color: var(--ink-2); }
+.deck-chip button:only-child { border-radius: 8px; }
+.deck-chip.off button:first-child { color: var(--muted); text-decoration: line-through; }
 .session-count { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 .keys-hint { text-align: center; margin: 0.8rem 0 0; }
 .grade-row .lead { max-width: 34ch; line-height: 1.3; }

@@ -5,7 +5,7 @@ import { deck as calc1 } from './decks/calc1.js';
 import { deck as techniques } from './decks/techniques.js';
 import { deck as mech1 } from './decks/mech1.js';
 import * as fsrs from './fsrs.js';
-import { draw, fill, check, referenceText, validate, renderCloze, isProse } from './template.js';
+import { draw, fill, check, referenceText, validate, renderCloze, isProse, cleanAnswer } from './template.js';
 import { parse, toTex, stripConstant } from './expr.js';
 import { load, save, exportJSON, importJSON, defaultState, dayOf, streak, shareEncode, shareDecode, rebuildSrs } from './store.js';
 import { createSync, applyStateDoc } from './sync.js';
@@ -16,7 +16,7 @@ function addTombs(logs) {
     if (l.synced) state.logs.push({ t: Date.now(), k: crypto.randomUUID(), tomb: l.k });
   }
 }
-import { Session, buildQueue, gradeFor, LEECH_LAPSES } from './session.js';
+import { Session, buildQueue, gradeFor, LEECH_LAPSES, activeEntries } from './session.js';
 import { randomSeed } from './rng.js';
 import { confetti } from './fx.js';
 import { applyFreezes, streakWithFreezes, earnFreezes, longestStreak, checkBadges, BADGES, FREEZE_EVERY, examReadiness } from './gamify.js';
@@ -288,6 +288,11 @@ function renderIdle() {
   const seen = Object.values(state.templates).some(e => !e.suspended && !fsrs.isNew(e.srs));
   const brandNew = !state.settings.seenWelcome && !state.logs.some(l => l.id && !l.practice);
   $('welcome').hidden = !brandNew;
+  if (brandNew) renderWelcomeDecks();
+  const unseenLeft = activeEntries(state).filter(e => fsrs.isNew(e.srs)).length;
+  $('more-btn').hidden = brandNew || fresh.length > 0 || unseenLeft === 0;
+  $('five-btn').hidden = brandNew;
+  document.querySelector('.lock-group').hidden = brandNew;
   $('start-btn').disabled = none;
   $('five-btn').disabled = none;
   $('lock-btn').disabled = none && !seen;
@@ -459,6 +464,8 @@ function showCard() {
   $('hint-text').textContent = '';
   $('hint-btn').disabled = !(tpl.hints && tpl.hints.length);
   $('hint-btn').textContent = 'hint';
+  $('giveup-btn').hidden = ['self', 'steps'].includes(tpl.answer.type);
+  ui.gaveUp = false;
   $('outcome').hidden = true;
 
   const area = $('answer-area');
@@ -542,7 +549,7 @@ function showCard() {
       ? [...(a.vars || []), ...Object.keys(ui.drawn).filter(p => typeof ui.drawn[p] === 'number')]
       : [];
     input.addEventListener('input', () => {
-      const raw = a.upToConstant ? stripConstant(input.value) : input.value;
+      const raw = cleanAnswer(a.upToConstant ? stripConstant(input.value) : input.value);
       $('parse-note').textContent = '';
       try {
         preview.innerHTML = raw.trim()
@@ -603,6 +610,17 @@ function submitChoice(optIdx, btn) {
   finishAnswer(ok);
 }
 
+// Not knowing is allowed. Show the worked answer and count it as a miss.
+function giveUp() {
+  if (ui.phase !== 'answering') return;
+  const input = $('answer-input');
+  if (input) input.disabled = true;
+  document.querySelectorAll('.choices button').forEach(b => { b.disabled = true; });
+  ui.gaveUp = true;
+  $('parse-note').textContent = '';
+  finishAnswer(false);
+}
+
 function reveal() {
   if (ui.phase !== 'answering') return;
   finishAnswer(null); // self-graded: verdict comes from the grade keys
@@ -642,7 +660,8 @@ function finishAnswer(ok) {
     verdict.textContent = 'how did it go?';
     verdict.className = 'verdict';
   } else {
-    verdict.textContent = ok ? `right, ${(ms / 1000).toFixed(0)}s` : 'not this time';
+    verdict.textContent = ok ? `right, ${(ms / 1000).toFixed(0)}s` : ui.gaveUp ? 'here is how it goes' : 'not this time';
+    $('giveup-btn').hidden = true;
     verdict.className = `verdict ${ok ? 'ok' : 'no'}`;
   }
 
@@ -694,6 +713,7 @@ function nextCard() {
   if (ui.phase !== 'graded' || $('next-btn').disabled) return;
   const tpl = session.current.entry.tpl;
   session.answer(ui.ok, elapsed(), ui.hintsUsed, ui.grade || 3, Date.now());
+  if (session.letGo) toast('letting that one go for today. it comes back tomorrow.');
   if (session.leech) {
     toast(`"${tpl.name}" keeps lapsing: rewrite it or pause it on the cards page`);
   }
@@ -748,6 +768,7 @@ function endSession() {
   ui.lastRight = s.right;
   ui.lastGraded = s.graded;
   $('done-share-btn').hidden = !Object.values(state.templates).some(e => e.custom);
+  $('done-more-btn').hidden = buildQueue(state, Date.now()).queue.length > 0 || !activeEntries(state).some(e => fsrs.isNew(e.srs));
   confetti(fresh.length ? 1.8 : s.graded >= 10 ? 1.4 : 1);
   const list = $('done-skills');
   list.innerHTML = '';
@@ -761,7 +782,36 @@ function endSession() {
 }
 
 $('start-btn').addEventListener('click', () => startSession(0));
-$('welcome-go').addEventListener('click', () => startSession(0, { cap: 5 }));
+$('giveup-btn').addEventListener('click', giveUp);
+
+// First visit: one button per built-in deck. Picking one leaves the
+// others out until they are turned on from the cards page.
+function renderWelcomeDecks() {
+  const box = $('welcome-decks');
+  box.innerHTML = '';
+  for (const d of SEED_DECKS) {
+    const b = document.createElement('button');
+    b.className = d.id === ui.startDeck ? 'primary' : 'plain';
+    b.textContent = d.name.toLowerCase();
+    b.addEventListener('click', () => {
+      state.settings.decksOff = SEED_DECKS.map(x => x.id).filter(id => id !== d.id);
+      startSession(0, { cap: 5 });
+    });
+    box.appendChild(b);
+  }
+}
+
+// Today's new cards are spent and someone wants more: raise today's
+// allowance by five, for today only.
+function moreNewToday() {
+  const day = dayOf(Date.now());
+  const prev = state.settings.bonusNew?.day === day ? state.settings.bonusNew.n : 0;
+  state.settings.bonusNew = { day, n: prev + 5 };
+  persist();
+  startSession(0);
+}
+$('more-btn').addEventListener('click', moreNewToday);
+$('done-more-btn').addEventListener('click', moreNewToday);
 $('welcome-dismiss').addEventListener('click', () => { state.settings.seenWelcome = true; persist(); renderIdle(); });
 $('five-btn').addEventListener('click', () => startSession(0, { cap: 5 }));
 $('lock-btn').addEventListener('click', () => startSession(Number($('lock-mins').value)));
@@ -826,6 +876,46 @@ function fmtDue(e) {
   return d === 1 ? 'tomorrow' : `in ${d}d`;
 }
 
+// One chip per deck: the name toggles it in or out of reviews, and
+// built-in decks get a link that opens the app with that deck ready.
+function renderDeckChips() {
+  const box = $('deck-chips');
+  box.innerHTML = '';
+  const off = new Set(state.settings.decksOff || []);
+  const counts = {};
+  for (const e of Object.values(state.templates)) counts[e.deckId] = (counts[e.deckId] || 0) + 1;
+  for (const id of Object.keys(counts)) {
+    const on = !off.has(id);
+    const chip = document.createElement('span');
+    chip.className = `deck-chip${on ? '' : ' off'}`;
+    const toggle = document.createElement('button');
+    toggle.className = 'plain';
+    toggle.textContent = `${deckName(id).toLowerCase()} · ${counts[id]}`;
+    toggle.setAttribute('aria-pressed', on);
+    toggle.dataset.tip = on ? 'in your reviews. click to leave this deck out' : 'left out of your reviews. click to bring it back';
+    toggle.addEventListener('click', () => {
+      if (on) off.add(id); else off.delete(id);
+      state.settings.decksOff = [...off];
+      persist();
+      renderCards();
+    });
+    chip.appendChild(toggle);
+    if (SEED_DECKS.some(d => d.id === id)) {
+      const link = document.createElement('button');
+      link.className = 'plain';
+      link.textContent = 'link';
+      link.dataset.tip = 'copy a link that opens studyflex with this deck ready to go';
+      link.addEventListener('click', async () => {
+        const url = `${location.origin}${location.pathname}#start=${id}`;
+        try { await navigator.clipboard.writeText(url); toast(`link copied. it opens with ${deckName(id).toLowerCase()} ready.`); }
+        catch { prompt('copy this link', url); }
+      });
+      chip.appendChild(link);
+    }
+    box.appendChild(chip);
+  }
+}
+
 function renderCards() {
   const tbody = $('cards-table').querySelector('tbody');
   tbody.innerHTML = '';
@@ -839,6 +929,7 @@ function renderCards() {
     ? `${entries.length} of ${all.length} cards`
     : `${all.length} cards`;
   $('cards-hint').hidden = all.some(e => e.custom);
+  renderDeckChips();
   for (const e of entries) {
     const tr = document.createElement('tr');
     if (e.suspended) tr.className = 'suspended';
@@ -1071,6 +1162,24 @@ $('brag-btn').addEventListener('click', async () => {
   catch { prompt('copy this', line); }
 });
 
+// #start=<deck> opens the app on one built-in deck. A first-time
+// visitor studies just that deck; a returning one gets it switched on.
+function startFromHash() {
+  const m = location.hash.match(/^#start=([\w-]+)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname);
+  const deck = SEED_DECKS.find(d => d.id === m[1]);
+  if (!deck) return;
+  const firstVisit = !state.logs.some(l => l.id && !l.practice);
+  const off = new Set(state.settings.decksOff || []);
+  if (firstVisit) for (const d of SEED_DECKS) off.add(d.id);
+  off.delete(deck.id);
+  state.settings.decksOff = [...off];
+  ui.startDeck = deck.id;
+  persist();
+  if (!firstVisit) toast(`${deck.name.toLowerCase()} is on`);
+}
+
 function importFromHash() {
   const m = location.hash.match(/^#deck=(.+)$/);
   if (!m) return;
@@ -1080,7 +1189,7 @@ function importFromHash() {
   catch { toast('that deck link did not decode'); return; }
   const fresh = templates.filter(t => t && t.id && !state.templates[t.id]);
   if (!fresh.length) { toast('nothing new in that deck link'); return; }
-  if (!confirm(`This link carries ${fresh.length} cards. Add them?`)) return;
+  if (!confirm(`This link carries ${fresh.length} card${fresh.length === 1 ? '' : 's'}. Add ${fresh.length === 1 ? 'it' : 'them'}?`)) return;
   const { added, problems } = saveTemplates(fresh);
   toast(added ? `added ${added} cards from the link` : `no valid cards: ${problems[0] || ''}`);
   route();
@@ -1570,6 +1679,7 @@ const spent = applyFreezes(state, Date.now());
 persist(); // write back merged seed cards (and any spent freeze) on first load
 if (spent) toast(`a streak freeze covered ${spent === 1 ? 'yesterday' : `${spent} missed days`}`);
 importFromHash();
+startFromHash();
 route();
 doSync('boot');
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

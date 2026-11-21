@@ -148,12 +148,12 @@ export function check(template, params, input) {
   try {
     if (a.type === 'number') {
       const expected = evalIn(fill(a.expr, params), env);
-      const got = evalIn(input);
+      const got = evalIn(cleanAnswer(input));
       const tol = a.tol ?? 1e-3;
       return { ok: Math.abs(got - expected) <= tol * Math.max(1, Math.abs(expected)) };
     }
     if (a.type === 'expression') {
-      const user = a.upToConstant ? stripConstant(input) : input;
+      const user = cleanAnswer(a.upToConstant ? stripConstant(input) : input);
       if (!user.trim()) return { error: 'type an expression' };
       return {
         ok: equivalent(fill(a.expr, params), user, {
@@ -179,9 +179,27 @@ export function check(template, params, input) {
     }
     return { error: `unknown answer type "${a.type}"` };
   } catch (e) {
-    if (e.parse) return { error: e.message };
+    if (e.parse) return { error: friendly(e, a) };
     throw e;
   }
+}
+
+// People write "f'(x) = 18x" or "y = 3". Only the right side is the answer.
+export function cleanAnswer(input) {
+  const s = String(input);
+  return s.slice(s.lastIndexOf('=') + 1);
+}
+
+// A parse error is shown to someone mid-problem, so it says what to
+// type next and never mentions the card's internal parameter names.
+function friendly(e, a) {
+  const how = a.type === 'expression'
+    ? `answer in terms of ${(a.vars || ['x']).join(', ')}, something like 3x^2 or 2sin(x)`
+    : 'type a number, something like 12, 1/2 or 0.5';
+  const unknown = /^unknown name "(.+?)"/.exec(e.message);
+  if (unknown) return `"${unknown[1]}" is not something this card knows. ${how}`;
+  if (/^(write |missing )/.test(e.message)) return e.message;
+  return `could not read that as math. ${how}`;
 }
 
 // The reference answer, ready to render (display override, else the

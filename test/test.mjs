@@ -488,5 +488,39 @@ for (const deck of [calc1, techniques, mech1]) {
   mock.close();
 }
 
+// ---------- strangers: prefixes, plain errors, let-go, decks, more today ----------
+
+{
+  const tpl = calc1.templates.find(t => t.id === 'calc1/power-rule');
+  const p = { a: 3, n: 4, an: 12, nm1: 3 };
+  ok(check(tpl, p, "f'(x) = 12x^3").ok, 'an "f\'(x) =" prefix is ignored');
+  ok(check(tpl, p, 'y = 12x^3').ok, 'a "y =" prefix is ignored');
+  const idk = check(tpl, p, 'idk').error;
+  ok(idk && !idk.includes('nm1') && idk.includes('in terms of x'), 'parse errors hide internals and say what to type');
+  ok(check(tpl, p, '?').error.startsWith('could not read that as math'), 'stray characters get a plain message');
+  const slope = calc1.templates.find(t => t.id === 'calc1/tangent-slope');
+  ok(check(slope, { a: 3, b: 2, m: 7 }, 'm = 7').ok, 'number answers take a prefix too');
+
+  const state = load([calc1, techniques, mech1], null);
+  const now = Date.parse('2026-11-21T10:00:00');
+  state.settings.newPerDay = 1;
+  const s1 = new Session(state, now);
+  s1.answer(false, 5000, 0, fsrs.AGAIN, now);
+  ok(s1.remaining === 1, 'first miss comes back');
+  s1.answer(false, 5000, 0, fsrs.AGAIN, now);
+  ok(s1.remaining === 1 && !s1.letGo, 'second miss comes back once more');
+  s1.answer(false, 5000, 0, fsrs.AGAIN, now);
+  ok(s1.remaining === 0 && s1.letGo, 'third miss lets the card go for the day');
+
+  const fresh = load([calc1, techniques, mech1], null);
+  fresh.settings.decksOff = ['calc1', 'techniques'];
+  const q = buildQueue(fresh, now);
+  ok(q.fresh.length === 5 && q.fresh.every(e => e.deckId === 'mech1'), 'a deck left out stays out of the queue');
+  fresh.settings.decksOff = [];
+  fresh.settings.bonusNew = { day: dayOf(now), n: 5 };
+  ok(buildQueue(fresh, now).fresh.length === 10, 'five more raises today\'s allowance');
+  ok(buildQueue(fresh, now + 86400000).fresh.length === 5, 'and only today\'s');
+}
+
 console.log(failed ? `\n${passed} passed, ${failed} FAILED` : `all ${passed} checks passed`);
 process.exit(failed ? 1 : 0);

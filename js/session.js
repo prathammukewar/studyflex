@@ -26,14 +26,25 @@ export function interleave(entries) {
 
 // What is waiting right now: due reviews before new cards, each set
 // interleaved across skills.
+// Cards in play: not paused, and not in a deck the user left out.
+export function activeEntries(state) {
+  const off = new Set(state.settings.decksOff || []);
+  return Object.values(state.templates).filter(e => !e.suspended && !off.has(e.deckId));
+}
+
+// Past this many misses in one session a card is let go until its
+// next scheduled review. Looping on it further teaches nothing.
+export const MAX_PRACTICE_MISSES = 2;
+
 export function buildQueue(state, now) {
-  const entries = Object.values(state.templates).filter(e => !e.suspended);
+  const entries = activeEntries(state);
   const due = interleave(entries
     .filter(e => !isNew(e.srs) && e.srs.due <= now)
     .sort((a, b) => a.srs.due - b.srs.due));
   const introducedToday = state.logs
     .filter(l => l.n && dayOf(l.t) === dayOf(now)).length;
-  const allowance = Math.max(0, state.settings.newPerDay - introducedToday);
+  const bonus = state.settings.bonusNew?.day === dayOf(now) ? state.settings.bonusNew.n : 0;
+  const allowance = Math.max(0, state.settings.newPerDay + bonus - introducedToday);
   const fresh = interleave(entries.filter(e => isNew(e.srs)).slice(0, allowance));
   return { due, fresh, queue: [...due, ...fresh] };
 }
@@ -59,8 +70,8 @@ export class Session {
   constructor(state, now, opts = {}) {
     this.state = state;
     if (opts.practiceSkill) {
-      const pool = Object.values(state.templates)
-        .filter(e => !e.suspended && !isNew(e.srs) && e.tpl.skills.includes(opts.practiceSkill))
+      const pool = activeEntries(state)
+        .filter(e => !isNew(e.srs) && e.tpl.skills.includes(opts.practiceSkill))
         .sort((a, b) => retrievability(a.srs, now) - retrievability(b.srs, now))
         .slice(0, opts.cap || 10);
       this.items = pool.map(e => ({ entry: e, graded: true, extra: true }));
@@ -111,11 +122,15 @@ export class Session {
       this.state.logs.push({ t: now, id: e.tpl.id, ok, ms, hints, practice: 1, k: crypto.randomUUID() });
     }
     this.results.push({ id: e.tpl.id, ok, ms, hints, grade, practice });
-    if (!ok || (!practice && grade === AGAIN)) {
+    this.letGo = false;
+    const misses = (item.misses || 0) + 1;
+    if ((!ok || (!practice && grade === AGAIN)) && misses <= MAX_PRACTICE_MISSES) {
       // come back a few cards later, already-graded, until it sticks
       const at = Math.min(3, this.items.length);
-      this.items.splice(at, 0, { entry: e, graded: true });
+      this.items.splice(at, 0, { entry: e, graded: true, misses });
     } else {
+      // right, or missed enough for one day: the schedule has it tomorrow
+      this.letGo = !ok;
       this.done.push(item);
     }
     return applied;
@@ -147,8 +162,8 @@ export class Session {
   // pull the weakest seen cards back in as practice.
   refill(now, n = 5) {
     const queued = new Set(this.items.map(i => i.entry.tpl.id));
-    const pool = Object.values(this.state.templates)
-      .filter(e => !e.suspended && !isNew(e.srs) && !queued.has(e.tpl.id))
+    const pool = activeEntries(this.state)
+      .filter(e => !isNew(e.srs) && !queued.has(e.tpl.id))
       .sort((a, b) => retrievability(a.srs, now) - retrievability(b.srs, now))
       .slice(0, n);
     for (const e of pool) this.items.push({ entry: e, graded: true, extra: true });

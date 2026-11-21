@@ -46,13 +46,14 @@
   <div id="today-idle">
     <div class="panel welcome" id="welcome" hidden>
       <h2 class="eyebrow">first time here</h2>
-      <p>Three things and you are set. Every card regenerates, so you learn the
-      method instead of the answer. You type your answers and they are checked
-      as math or text, with typos forgiven. Then you come back tomorrow, and the
-      schedule does the rest.</p>
+      <p>Every card regenerates, so you learn the method instead of the
+      answer. You type your answers and they are checked as math or text, with
+      typos forgiven. If a card stumps you, show answer is right under it. Then
+      you come back tomorrow, and the schedule does the rest.</p>
+      <p class="welcome-ask">What are you studying? Pick one and try five cards.</p>
+      <p class="welcome-row" id="welcome-decks"></p>
       <p class="welcome-row">
-        <button class="primary" id="welcome-go">start with five cards</button>
-        <button class="plain" id="welcome-dismiss">got it</button>
+        <button class="plain" id="welcome-dismiss">all of them, let me look around</button>
         <span class="fine">hover anything to see what it does. press ? for the keys.</span>
       </p>
     </div>
@@ -61,6 +62,7 @@
       <p class="counts"><span data-tip="cards the schedule wants today"><b id="n-due">0</b> due</span> &nbsp;·&nbsp; <span data-tip="cards you have never seen, up to the daily allowance in settings"><b id="n-new">0</b> new</span></p>
       <div class="start-row">
         <button class="primary" id="start-btn" data-tip="everything due today, then new cards up to your daily allowance">start reviewing</button>
+        <button class="plain" id="more-btn" data-tip="today's new cards are done. this adds five more" hidden>five more new cards</button>
         <button class="plain" id="five-btn" data-tip="a tiny session for a low day: five cards, streak intact">just five</button>
         <span class="lock-group">
           <button class="plain" id="lock-btn" data-tip="a timed session. when the due queue runs dry, your weakest material comes back as practice until the clock runs out">lock in</button>
@@ -115,6 +117,7 @@
         <p class="parse-note" id="parse-note" aria-live="polite"></p>
         <div class="hint-row">
           <button class="plain" id="hint-btn" data-tip="a nudge. the grade becomes hard even if you then get it right (h)">hint</button>
+          <button class="plain" id="giveup-btn" data-tip="see the worked answer. it counts as a miss, and the card comes back">show answer</button>
           <span class="hint-text" id="hint-text"></span>
         </div>
         <div class="outcome" id="outcome" hidden>
@@ -141,6 +144,7 @@
       <p class="counts" id="done-line"></p>
       <div id="done-skills" style="max-width: 420px; margin: 0 auto;"></div>
       <p class="done-actions">
+        <button class="primary" id="done-more-btn" data-tip="adds five new cards to today" hidden>five more new cards</button>
         <button class="plain" id="back-btn">back to today</button>
         <button class="plain" id="brag-btn" data-tip="copies a one-line summary with the link">copy a brag</button>
         <button class="plain" id="done-share-btn" data-tip="copies a link that carries your own cards" hidden>send your cards to a classmate</button>
@@ -161,7 +165,8 @@
     <span class="fine" id="card-count"></span>
   </div>
 
-  <p class="note" id="cards-hint" hidden>These are the two built-in decks. Your own cards come in through add from notes, about thirty seconds each, and show up here tagged edited.</p>
+  <div class="deck-chips" id="deck-chips"></div>
+  <p class="note" id="cards-hint" hidden>These are the built-in decks. Your own cards come in through add from notes, about thirty seconds each, and show up here tagged edited.</p>
 
   <div class="panel" id="notes-panel" hidden>
     <h2 class="eyebrow">add from notes</h2>

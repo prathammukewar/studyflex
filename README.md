@@ -92,6 +92,14 @@ not zero a month of work. And the share button packs your cards into a URL the
 way pit packs a whole market run into a seed: send the link, they tap
 accept, no server involved.
 
+A first visit asks what you are studying and starts five cards from that
+deck; the others stay out until you turn them on from the cards page. Each
+built-in deck also has a link there that opens the app with that deck ready,
+which is the thing to send a section or a study group. Nobody gets stuck on
+a card: show answer reveals the worked solution and counts as a miss, and a
+card missed three times in one session is let go until tomorrow. When
+today's new cards run out and you want more, five more is one button.
+
 The app also installs: a manifest and a service worker make it a proper
 offline app on a phone home screen, which is where the reviews actually
 happen. When deploying, bump the VERSION string in sw.js so old caches

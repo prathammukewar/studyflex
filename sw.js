@@ -3,7 +3,7 @@
 // (and on a plane), and picks up a deploy one load later.
 // Bump VERSION with any deploy so old caches get swept.
 
-const VERSION = 'studyflex-v9';
+const VERSION = 'studyflex-v10';
 const CORE = [
   '.',
   'index.html',

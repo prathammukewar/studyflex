@@ -39,7 +39,28 @@ Prefer cloze and term. Cover the important ideas in the notes without inventing 
 export async function draftCards(notes, apiKey) {
   const { default: Anthropic } = await import(SDK_URL);
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
-  const response = await client.beta.messages.create({
+  let response;
+  try {
+    response = await request(client, notes);
+  } catch (e) {
+    // say what to do next, not what the wire said
+    if (e instanceof Anthropic.AuthenticationError) throw new Error('that API key was not accepted. check it under stats, settings');
+    if (e instanceof Anthropic.PermissionDeniedError) throw new Error('that API key is not allowed to use this model');
+    if (e instanceof Anthropic.RateLimitError) throw new Error('the API is rate limiting this key. try again in a minute');
+    if (e instanceof Anthropic.APIConnectionError) throw new Error('could not reach the API. check the connection and try again');
+    if (e instanceof Anthropic.APIError) throw new Error(`the API answered with an error (${e.status})`);
+    throw e;
+  }
+  if (response.stop_reason === 'refusal') {
+    throw new Error('the model declined to process these notes');
+  }
+  const text = response.content.find(b => b.type === 'text')?.text || '';
+  const cards = JSON.parse(text).cards || [];
+  return cards.map(toTemplate).filter(Boolean);
+}
+
+function request(client, notes) {
+  return client.beta.messages.create({
     model: 'claude-opus-5',
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
@@ -48,12 +69,6 @@ export async function draftCards(notes, apiKey) {
     output_config: { format: { type: 'json_schema', schema: CARD_SCHEMA } },
     messages: [{ role: 'user', content: notes }],
   });
-  if (response.stop_reason === 'refusal') {
-    throw new Error('the model declined to process these notes');
-  }
-  const text = response.content.find(b => b.type === 'text')?.text || '';
-  const cards = JSON.parse(text).cards || [];
-  return cards.map(toTemplate).filter(Boolean);
 }
 
 // Map a drafted card onto the app's template shape. Invalid drafts
