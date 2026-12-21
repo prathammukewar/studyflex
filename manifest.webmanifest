@@ -1,14 +1,16 @@
 {
-  "name": "studyflex",
-  "short_name": "studyflex",
-  "description": "Spaced repetition for problem solving: every card regenerates, so the method is the only thing you can memorize.",
-  "start_url": ".",
+  "name": "StudyFlex",
+  "short_name": "StudyFlex",
+  "description": "Practice problems that come back on a schedule with new numbers.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#F7F5EF",
-  "theme_color": "#F7F5EF",
+  "background_color": "#F4F6F2",
+  "theme_color": "#F4F6F2",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icons/icon-mask.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
