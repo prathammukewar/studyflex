@@ -1,525 +1,468 @@
 // Run with: node test/test.mjs
-// Covers the expression engine, the FSRS scheduler, template drawing
-// and checking, the session queue, and the integrity of every card
-// in the shipped deck.
+// Everything that is not the page itself: reading answers, the
+// schedule, sessions, streaks, links, sync, and every built-in card.
 
-import { parse, evaluate, evalIn, equivalent, stripConstant, toTex } from '../js/expr.js';
+import { evalIn, parse, equivalent, stripConstant, toTex } from '../js/expr.js';
 import * as fsrs from '../js/fsrs.js';
-import { rng } from '../js/rng.js';
-import { draw, fill, check, validate, textMatch, clozeSpans, renderCloze } from '../js/template.js';
-import { defaultState, load, streak, dayOf, shareEncode, shareDecode } from '../js/store.js';
-import { buildQueue, gradeFor, Session, LEECH_LAPSES, interleave } from '../js/session.js';
-import { applyFreezes, streakWithFreezes, earnFreezes, longestStreak, checkBadges, BADGES, FREEZE_CAP, examReadiness } from '../js/gamify.js';
-import { createSync, applyStateDoc, applyTombs, stateDoc } from '../js/sync.js';
-import { rebuildSrs } from '../js/store.js';
+import { DAY, dayNum, dayOf, keyToNum, dayKey, noonOf } from '../js/time.js';
+import { draw, drawFresh, fill, check, validate, textMatch, clozeSpans, renderCloze, referenceText, sigTex, MARK } from '../js/template.js';
+import { defaultState, hydrate, load, save, KEY, exportJSON, importJSON, rebuildSrs, clearPastExams, shareEncode, shareDecode, deckOn, setDeckOn, deckLabel } from '../js/store.js';
+import { Session, buildQueue, planNew, gradeFor, previewGrades, interleave, activeEntries, MAX_PRACTICE_MISSES } from '../js/session.js';
+import { applyFreezes, streakNow, earnFreezes, longestStreak, newBadges, earnedBadges, examForecast, recallRate, BADGES, FREEZE_CAP } from '../js/gamify.js';
+import { docOf, mergeDocs, applyDoc, stable, deleteCard, removeLogs, mergeTab } from '../js/doc.js';
+import { numberCard, parseNotes, pair, answers, blankCard, typedCard } from '../js/builder.js';
+import { createSync, SETUP_SQL } from '../js/sync.js';
+import { DECKS } from '../js/decks/index.js';
+import { verifyDecks } from './decks.mjs';
 import { startMock } from './mock-supabase.mjs';
-import { deck as calc1 } from '../js/decks/calc1.js';
-import { deck as techniques } from '../js/decks/techniques.js';
-import { deck as mech1 } from '../js/decks/mech1.js';
 
 let passed = 0, failed = 0;
 function ok(cond, name) {
-  if (cond) { passed++; }
+  if (cond) passed++;
   else { failed++; console.error(`FAIL  ${name}`); }
 }
-function near(a, b, name, tol = 1e-9) {
-  ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${name} (got ${a}, wanted ${b})`);
-}
+const same = (a, b, name) => ok(JSON.stringify(a) === JSON.stringify(b), `${name} (got ${JSON.stringify(a)}, wanted ${JSON.stringify(b)})`);
+const near = (a, b, name, tol = 1e-9) => ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${name} (got ${a}, wanted ${b})`);
 function throws(fn, name) {
-  try { fn(); failed++; console.error(`FAIL  ${name} (no error thrown)`); }
-  catch { passed++; }
+  try { fn(); } catch { passed++; return; }
+  failed++;
+  console.error(`FAIL  ${name} (nothing thrown)`);
 }
+const card = id => DECKS.flatMap(d => d.templates).find(t => t.id === id);
+const fresh = (on = []) => { const s = hydrate(null, DECKS); for (const id of on) setDeckOn(s, id, true, DECKS); return s; };
 
-// ---------- expression engine ----------
+// ---------- reading what people type ----------
 
 near(evalIn('2+3*4'), 14, 'precedence');
-near(evalIn('2^3^2'), 512, 'power is right associative');
-near(evalIn('-3^2'), -9, 'negation binds looser than power');
-near(evalIn('2x', { x: 3 }), 6, 'implicit multiplication, number times var');
-near(evalIn('(x+1)(x-1)', { x: 4 }), 15, 'implicit multiplication, parens');
-near(evalIn('3sin(pi/2)'), 3, 'implicit multiplication, function');
+near(evalIn('2^3^2'), 512, 'powers group to the right');
+near(evalIn('-3^2'), -9, 'the minus sign waits for the power');
+near(evalIn('(x+1)(x-1)', { x: 4 }), 15, 'side by side means times');
 near(evalIn('2e3'), 2000, 'scientific notation');
-near(evalIn('2e'), 2 * Math.E, 'e as a constant after a number');
-near(evalIn('ax', { a: 5, x: 2 }), 10, 'letter run splits into known names');
-near(evalIn('api', { a: 2 }), 2 * Math.PI, 'letter run finds pi');
-near(evalIn('1/2x', { x: 4 }), 2, '1/2x reads as (1/2)x');
-near(evalIn('sqrt(2)/2'), Math.SQRT1_2, 'sqrt');
-near(evalIn('x**2', { x: 3 }), 9, '** works as ^');
-near(evalIn('sec(0)'), 1, 'sec');
-near(evalIn('round(2.0203*100)/100'), 2.02, 'round for tidy displays');
-throws(() => parse('sin x'), 'functions need parentheses');
+near(evalIn('√2/2'), Math.SQRT1_2, 'root sign');
+near(evalIn('\\frac{1}{2} + \\sqrt{9}'), 3.5, 'simple LaTeX');
 throws(() => parse('3 + '), 'dangling operator');
-throws(() => parse('y + 1', ['x']), 'unknown names are rejected');
-ok(stripConstant('sin(x)/2 + C') === 'sin(x)/2', 'strip + C');
-ok(stripConstant('sin(x)/2+c') === 'sin(x)/2', 'strip +c without space');
-
-const det = rng(7);
-ok(equivalent('a*cos(a*x)', 'a cos(ax)', { vars: ['x'], env: { a: 3 }, rand: det }),
-  'equivalent forms match');
-ok(!equivalent('a*cos(a*x)', 'cos(a*x)', { vars: ['x'], env: { a: 3 }, rand: rng(8) }),
-  'missing factor is caught');
-ok(equivalent('sin(a*x)/a', 'sin(a*x)/a + 7', { vars: ['x'], env: { a: 2 }, upToConstant: true, rand: rng(9) }),
-  'constant offset allowed for antiderivatives');
-ok(!equivalent('sin(a*x)/a', 'x', { vars: ['x'], env: { a: 2 }, upToConstant: true, rand: rng(10) }),
-  'non-constant difference rejected for antiderivatives');
-ok(!equivalent('1/x', 'x', { vars: ['x'], rand: rng(11) }), 'different functions differ');
-ok(equivalent('a/cos(a*x)^2', 'a*sec(a*x)^2', { vars: ['x'], env: { a: 3 }, domain: [-0.25, 0.25], rand: rng(12) }),
-  'sec form equals 1/cos form');
-
-// ---------- rendering typed input back as TeX ----------
+throws(() => parse('y + 1', ['x']), 'unknown letters');
+throws(() => parse('sin()'), 'function with nothing inside');
 
 {
-  const tex = (src, scope = ['x']) => toTex(parse(src, scope));
-  ok(tex('12x^3') === '12\\,x^{3}', 'coefficient and power');
-  ok(tex('1/2') === '\\frac{1}{2}', 'fractions render as fractions');
-  ok(tex('sqrt(2)/2') === '\\frac{\\sqrt{2}}{2}', 'roots inside fractions');
-  ok(tex('sin(3x)') === '\\sin\\left(3\\,x\\right)', 'functions get their TeX names');
-  ok(tex('-x^2') === '-x^{2}', 'negation binds outside the power');
-  ok(tex('(x+1)^2') === '\\left(x + 1\\right)^{2}', 'grouped base keeps its parens');
-  ok(tex('2*3') === '2 \\cdot 3', 'number times number shows the dot');
-  ok(tex('pi/6', []) === '\\frac{\\pi}{6}', 'pi becomes the symbol');
-  ok(tex('x^-2') === 'x^{-2}', 'negative exponents stay attached');
-  const p = { a: 3, n: 4, an: 12, nm1: 3 };
-  ok(check(calc1.templates.find(t => t.id === 'calc1/power-rule'), p, '12x^3').ok,
-    'what the preview shows is what the checker reads');
-}
-
-// ---------- fsrs ----------
-
-{
-  const now = Date.parse('2026-01-10T12:00:00');
-  const s = fsrs.schedule(fsrs.newState(), fsrs.GOOD, now);
-  near(s.stability, 3.7145, 'first Good uses the initial stability weight', 1e-6);
-  ok(s.due - now === 4 * 86400000, 'interval at 0.9 retention is about the stability');
-  near(fsrs.retrievability(s, now), 1, 'retrievability right after review is 1', 1e-9);
-  near(fsrs.retrievability(s, s.due), 0.9, 'retrievability at the due date is the target', 0.01);
-
-  const later = s.due;
-  const byGrade = [fsrs.AGAIN, fsrs.HARD, fsrs.GOOD, fsrs.EASY]
-    .map(g => fsrs.schedule(s, g, later).stability);
-  ok(byGrade[0] < byGrade[1] && byGrade[1] < byGrade[2] && byGrade[2] < byGrade[3],
-    'stability is monotone in the grade');
-  ok(byGrade[0] <= s.stability, 'a lapse never increases stability');
-  const lapsed = fsrs.schedule(s, fsrs.AGAIN, later);
-  ok(lapsed.lapses === 1, 'lapse counter');
-  ok(fsrs.interval(0.01, 0.9) === 1, 'interval never rounds to zero');
-}
-
-// ---------- rng ----------
-
-{
-  const a = rng(42), b = rng(42);
-  const seqA = [a(), a(), a()], seqB = [b(), b(), b()];
-  ok(seqA.every((v, i) => v === seqB[i]), 'seeded rng is deterministic');
-  ok(seqA.every(v => v >= 0 && v < 1), 'rng stays in [0,1)');
-}
-
-// ---------- templates ----------
-
-{
-  const tpl = calc1.templates.find(t => t.id === 'calc1/power-rule');
-  const p1 = draw(tpl, 5), p2 = draw(tpl, 5), p3 = draw(tpl, 6);
-  ok(JSON.stringify(p1) === JSON.stringify(p2), 'same seed, same draw');
-  ok(JSON.stringify(p1) !== JSON.stringify(p3) || true, 'draw runs');
-  ok(p1.an === p1.a * p1.n, 'computed params');
-
-  ok(fill('x^2 {{a:+}}x', { a: 3 }) === 'x^2 + 3x', 'signed positive');
-  ok(fill('x^2 {{a:+}}x', { a: -3 }) === 'x^2 - 3x', 'signed negative');
-  ok(fill('{{q.val}}', { q: { val: '1/2' } }) === '1/2', 'pick field access');
-
-  const quot = calc1.templates.find(t => t.id === 'calc1/quotient-at-point');
-  for (let seed = 1; seed <= 500; seed++) {
-    const p = draw(quot, seed);
-    if (p.a * p.d - p.b * p.c === 0) { ok(false, 'nonzero constraint violated'); break; }
-    if (seed === 500) ok(true, 'nonzero constraint holds over 500 draws');
+  const reads = [
+    ['a*cos(a*x)', '5 cos 5x'], ['a*cos(a*x)', '5Cos(5X)'], ['a/cos(a*x)^2', '5sec^2(5x)', [-0.25, 0.25]],
+    ['x*sin(3*x)/3', 'xsin(3x)/3'], ['12*x^3', '12x³'], ['12*x^3', '3·4·x^3'], ['12*x^3', '12x^{3}'],
+    ['sin(x)*cos(x)', 'sin x cos x'], ['atan(x)', 'tan^-1(x)'], ['ln(x)/a', 'ln|x|/5'], ['e^(2*x)*x', 'xe^(2x)'],
+    ['1/(2*x)', '1/(2x)'], ['sqrt(x)', '√x'], ['x^2', 'x²'], ['2*ln(x)', 'ln(x^2)'],
+  ];
+  for (const [ref, typed, domain] of reads) {
+    ok(equivalent(ref, typed, { vars: ['x'], env: { a: 5 }, ...(domain ? { domain } : {}) }), `"${typed}" reads as ${ref}`);
   }
-
-  const params = { a: 3, n: 4, an: 12, nm1: 3 };
-  ok(check(tpl, params, '12x^3').ok, 'expression answer, plain form');
-  ok(check(tpl, params, '3*4*x^3').ok, 'expression answer, unsimplified form');
-  ok(!check(tpl, params, '12x^2').ok, 'wrong exponent rejected');
-  ok(check(tpl, params, '12y^3').error !== undefined, 'wrong variable is a parse error, not a miss');
-
-  const cos = calc1.templates.find(t => t.id === 'calc1/int-cos');
-  const cp = { a: 3 };
-  ok(check(cos, cp, 'sin(3x)/3 + C').ok, 'antiderivative with + C');
-  ok(check(cos, cp, 'sin(3x)/3 - 5').ok, 'antiderivative with another constant');
-  ok(!check(cos, cp, 'cos(3x)/3').ok, 'wrong antiderivative rejected');
-
-  const trig = calc1.templates.find(t => t.id === 'calc1/trig-recall');
-  const tp = { q: { fn: '\\sin', ang: '\\frac{\\pi}{3}', val: 'sqrt(3)/2', show: '\\tfrac{\\sqrt{3}}{2}' } };
-  ok(check(trig, tp, 'sqrt(3)/2').ok, 'exact trig value, symbolic');
-  ok(check(trig, tp, '0.866').ok, 'exact trig value, decimal');
-  ok(!check(trig, tp, '1/2').ok, 'wrong trig value rejected');
+  ok(!equivalent('a*cos(a*x)', 'cos(5x)', { vars: ['x'], env: { a: 5 } }), 'a missing factor is caught');
+  ok(equivalent('sin(a*x)/a', 'sin(5x)/5 + 7', { vars: ['x'], env: { a: 5 }, upToConstant: true }), 'any constant is fine on an integral');
+  ok(!equivalent('sin(a*x)/a', 'x + 10^9', { vars: ['x'], env: { a: 5 }, upToConstant: true }), 'a huge constant does not hide a wrong answer');
+  throws(() => equivalent('a*x', 'a*x', { vars: ['x'], env: { a: 5 } }), 'typing a hidden value name is an error');
+  same(stripConstant('sin(x)/2 + C'), 'sin(x)/2', 'strip + C');
 }
-
-// ---------- prose cards ----------
-
-ok(textMatch('Helicase', ['helicase']), 'text match is case-insensitive');
-ok(textMatch('  spaced repetition. ', ['Spaced Repetition']), 'punctuation and spacing ignored');
-ok(textMatch('helicse', ['helicase']), 'one typo allowed on longer answers');
-ok(textMatch('retreival', ['retrieval']), 'swapped letters count as one typo');
-ok(!textMatch('polymerase', ['helicase']), 'wrong word rejected');
-ok(!textMatch('cat', ['car']), 'no typo slack on short answers');
-ok(!textMatch('', ['anything']), 'empty input rejected');
 
 {
-  const text = 'The [[spacing]] effect beats [[cramming]] every time.';
-  const spans = clozeSpans(text);
-  ok(spans.length === 2 && spans[0] === 'spacing', 'cloze spans parse');
-  ok(renderCloze(text, 0) === 'The ______ effect beats cramming every time.', 'chosen span hides, others show');
-  ok(renderCloze(text, 1).includes('spacing') && renderCloze(text, 1).includes('______'), 'other span hides on other draws');
+  const p = { a: 3, n: 4, an: 12, nm1: 3 }, power = card('calc1/power-rule');
+  ok(check(power, p, "f'(x) = 12x^3").ok, 'an "f\'(x) =" in front is fine');
+  same(check(power, p, '12x^2'), { ok: false }, 'a wrong exponent is wrong');
+  const idk = check(power, p, 'idk').error;
+  ok(idk && !idk.includes('nm1') && idk.includes('terms of x'), 'errors say what to type and hide the card\'s insides');
+  const e3 = { id: 'x', prompt: 'p', params: {}, answer: { type: 'expression', expr: 'e^(3*x)', vars: ['x'] } };
+  ok(check(e3, {}, 'e^3x').error?.includes('parentheses'), 'e^3x asks for parentheses instead of counting as a miss');
+  same(check(e3, {}, 'e^2x'), { ok: false }, 'e^2x is just wrong');
 
-  const card = techniques.templates.find(t => t.id === 'techniques/spacing-effect');
-  const p = draw(card, 3);
-  ok(Number.isInteger(p._cloze) && p._cloze >= 0 && p._cloze < clozeSpans(card.prompt).length, 'cloze draw picks a span');
-  const hidden = clozeSpans(card.prompt)[p._cloze];
-  ok(check(card, p, hidden).ok, 'typing the hidden span is correct');
-  ok(check(card, p, hidden.toUpperCase()).ok, 'case does not matter');
-  ok(!check(card, p, 'wrong entirely').ok, 'wrong span rejected');
+  const num = (expr, tol) => ({ id: 'x', prompt: 'p', params: {}, answer: { type: 'number', expr, ...(tol ? { tol } : {}) } });
+  const takes = (tpl, s) => check(tpl, {}, s).ok === true;
+  for (const s of ['1/3', '0.33', '.333', 'x = 1/3', '0.3333']) ok(takes(num('1/3'), s), `one third as "${s}"`);
+  for (const s of ['0.3', '0.34', '0.32', '3']) ok(!takes(num('1/3'), s), `one third is not "${s}"`);
+  ok(!takes(num('0.04'), '0.041'), 'small answers are not waved through');
+  for (const s of ['3.6e5', '3.6 x 10^5', '360,000 N/C'.replace(' N/C', ' N'), '360000']) ok(takes(num('360000', 0.02), s), `360000 as "${s}"`);
+  for (const s of ['12 m/s', '12m/s', '12 m/s^2', '12 kg', '12 Ω', '12 °C']) ok(takes(num('12'), s), `units are ignored in "${s}"`);
+  ok(takes(num('0.25'), '25%') && takes(num('25'), '25%'), 'percents either way');
+  ok(check(num('1/(2*pi)'), {}, '1/2pi').error, '1/2pi asks for parentheses');
 
-  const term = techniques.templates.find(t => t.id === 'techniques/testing-effect');
-  ok(check(term, draw(term, 1), 'active recall').ok, 'any accepted phrasing works');
-  ok(!check(term, draw(term, 1), 'rereading').ok, 'wrong technique rejected');
+  ok(textMatch('Helicase', ['helicase']) && textMatch('the helicase.', ['Helicase']), 'case, articles and full stops do not matter');
+  ok(textMatch('retreival', ['retrieval']) && textMatch('twenty-five', ['twenty five']), 'one typo and hyphens are forgiven');
+  ok(!textMatch('polymerase', ['helicase']) && !textMatch('cat', ['car']) && !textMatch('', ['x']), 'wrong words are wrong');
+  ok(textMatch('1,984', ['1984']) && !textMatch('3.5', ['35']), 'numbers inside text answers');
+  const t = typedCard('What unzips DNA?', ['helicase'], ['bio']);
+  ok(!check(t, {}, 'DNA helicase enzyme').ok && check(t, {}, 'DNA helicase enzyme', ['dna helicase enzyme']).ok, 'an answer you told the card to accept');
 }
 
-// ---------- deck integrity ----------
+{
+  const tex = s => toTex(parse(s, ['x']));
+  same(tex('12x^3'), '12\\,x^{3}', 'echo of a power');
+  same(tex('sqrt(2)/2'), '\\frac{\\sqrt{2}}{2}', 'echo of a root in a fraction');
+  same(tex('5sec^2(5x)'), '5\\,\\sec^{2}\\left(5\\,x\\right)', 'echo of a squared secant');
+  same(tex('2*3'), '2 \\cdot 3', 'echo of two numbers');
+  same(tex('(x+1)^2'), '\\left(x + 1\\right)^{2}', 'echo keeps the parentheses that matter');
+}
 
-for (const deck of [calc1, techniques, mech1]) {
+// ---------- cards ----------
+
+{
+  same(fill('x {{a:+}} {{a:+c}}y {{b:c}}z {{b:p}}', { a: 1, b: -1 }), 'x + 1 + y -z (-1)', 'signs and coefficients');
+  same(fill('{{v:/}} {{w:/}}', { v: -1.5, w: 4 }), '-\\frac{3}{2} 4', 'fractions');
+  same([sigTex(0.0000123), sigTex(1234.5), sigTex(9.9999)], ['1.23 \\times 10^{-5}', '1230', '10'], 'three figures');
+  same(fill('a {{m}} kg box and a {{n}} kg box', { m: 8, n: 18 }), 'an 8 kg box and an 18 kg box', 'a or an');
+  same(fill('a {{m}} kg box', { m: 1.8 }), 'a 1.8 kg box', 'a or an, decimals');
+  ok(fill('{{a}}', { a: 3 }, true) === `${MARK[0]}3${MARK[1]}`, 'drawn values can be marked');
+  throws(() => draw({ id: 'x', params: { a: { type: 'int', min: 1, max: 1, ne: [1] } }, answer: { type: 'number' } }, 1), 'an impossible range is an error and not a hang');
+
+  let repeats = 0;
+  for (const id of ['calc1/chain-sin', 'techniques/roediger-karpicke']) {
+    for (let i = 0, last = ''; i < 60; i++) { const d = drawFresh(card(id), last); if (d.sig === last) repeats++; last = d.sig; }
+  }
+  same(repeats, 0, 'a card never shows the same form twice in a row');
+  const text = 'The [[spacing]] effect beats [[cramming]].';
+  same([renderCloze(text, 1), clozeSpans(text).length], ['The spacing effect beats ______.', 2], 'blanks');
+}
+
+{
+  const c = numberCard({ text: 'A bike at {v=12} m/s brakes at {a=3} m/s². How far?', formula: 'v^2/(2a)', skills: ['k'] });
+  same([validate(c).length, c.params.v, c.answer.type], [0, { type: 'int', min: 6, max: 24 }, 'number'], 'a number problem from plain text');
+  const d = draw(c, 5);
+  ok(check(c, d, String(d.v ** 2 / (2 * d.a))).ok, 'and it checks answers');
+  const f = numberCard({ text: 'Differentiate ${a=3}x^{n=2..6}$', formula: 'a*n*x^(n-1)', skills: ['k'] });
+  same([validate(f).length, f.answer.vars, f.params.n], [0, ['x'], { type: 'int', min: 2, max: 6 }], 'a formula answer and an explicit range');
+  same(numberCard({ text: 'mu is {m=0.25}', formula: 'm', skills: ['k'] }).params.m, { type: 'float', min: 0.13, max: 0.5, dp: 2 }, 'decimals keep their places');
+  ok(numberCard({ text: 'It slows at {a=3} m/s^2 along $x^2$', formula: 'a', skills: ['k'] }).prompt === 'It slows at {{a}} m/s² along $x^2$', 'units in a sentence get a real exponent');
+  const third = typedCard('What is $\\int_0^1 x^2 dx$?', ['1/3'], ['k']), year = typedCard('Moon landing?', ['1969'], ['k']);
+  ok(check(third, {}, '1/3').ok && check(third, {}, '0.333').ok && check(third, {}, '2/6').ok && !check(third, {}, '0.3').ok, 'a typed fraction is checked as a number');
+  ok(check(year, {}, '1969').ok && !check(year, {}, '1970').ok && !check(year, {}, '1968').ok, 'a year has to be exact');
+  same([validate(third), validate(year), validate(typedCard('pi to two places', ['3.14'], ['k']))], [[], [], []], 'and those cards validate');
+  same(['007', '50%', 'June 1969', '1/0', '-', '.'].map(x => typedCard('q', [x], ['k']).answer.type), Array(6).fill('text'), 'everything else stays words');
+  throws(() => numberCard({ text: 'no numbers', formula: '2', skills: [] }), 'needs something that changes');
+  throws(() => numberCard({ text: '{v=3}', formula: 'v*w', skills: [] }), 'a formula with an unknown value');
+
+  const notes = parseNotes('#separator:tab\nFront\tBack\nhelicase\tThe enzyme that unwinds the double helix at the fork\nYear of the moon landing?\t1969\nThe [[mitochondria]] makes [[ATP]]\n{{c1::Osmosis::hint}} moves water\nQ: Capital of France?\nA: Paris\njust a sentence\n"Say ""hi"""\tgreeting', ['n']);
+  same(notes.map(c => [c.answer.type, c.answer.accept?.[0]]), [['text', 'helicase'], ['number', undefined], ['cloze', undefined], ['cloze', undefined], ['text', 'Paris'], ['text', 'greeting']], 'pasted lists: Quizlet, Anki, Q and A, marked lines');
+  same(pair('Explain the whole of photosynthesis', 'A long explanation that nobody would want to type out word for word', []).answer.type, 'self', 'long answers are graded by you');
+  same(answers('mitosis (M phase)'), ['mitosis (M phase)', 'mitosis', 'M phase'], 'either form of an answer');
+}
+
+for (const deck of DECKS) {
+  ok(deck.name && deck.about, `${deck.id} has a name and a line about it`);
   for (const tpl of deck.templates) {
     const problems = validate(tpl);
-    ok(problems.length === 0, `deck card ${tpl.id}: ${problems.join('; ')}`);
-    ok((tpl.hints || []).length > 0, `deck card ${tpl.id} has a hint`);
-    ok((tpl.solution || '').length > 0, `deck card ${tpl.id} has a solution`);
-    ok(tpl.par >= 10 && tpl.par <= 300, `deck card ${tpl.id} par time is sane`);
+    ok(!problems.length, `${tpl.id}: ${problems.join('; ')}`);
+    ok(tpl.id.startsWith(`${deck.id}/`), `${tpl.id} belongs to its deck`);
+    ok(tpl.hints?.length && tpl.solution, `${tpl.id} has a hint and a solution`);
+    ok(tpl.par >= 10 && tpl.par <= 300, `${tpl.id} par time`);
+    const shown = [1, 2, 3].flatMap(seed => { const p = draw(tpl, seed); return [tpl.prompt, tpl.solution, ...tpl.hints, ...(tpl.answer.steps || [])].map(t => fill(t, p)); });
+    ok(shown.every(t => (t.match(/\$/g) || []).length % 2 === 0), `${tpl.id} has a stray dollar sign`);
+    ok(shown.every(t => !/NaN|undefined|Infinity/.test(t)), `${tpl.id} shows a broken value`);
+    ok(shown.every(t => !/[—–]/.test(t)), `${tpl.id} has a long dash`);
+    ok(shown.every(t => t.replace(/\$\$[^$]+\$\$/g, '').split('$').every((part, i) => i % 2 === 0 || !/^\s|\s$/.test(part))), `${tpl.id} has a space just inside a dollar sign`);
+    if (tpl.answer.type === 'number' || tpl.answer.type === 'expression') ok(!/undefined|NaN/.test(referenceText(tpl, draw(tpl, 9))), `${tpl.id} reference answer`);
   }
 }
+same(new Set(DECKS.flatMap(d => d.templates.map(t => t.id))).size, DECKS.reduce((n, d) => n + d.templates.length, 0), 'card ids are unique');
+ok(verifyDecks(ok) > 150, 'most cards were worked out a second way');
+
+// ---------- days ----------
+
 {
-  const ids = [...calc1.templates, ...techniques.templates, ...mech1.templates].map(t => t.id);
-  ok(new Set(ids).size === ids.length, 'deck ids are unique');
+  const at = s => Date.parse(s);
+  same([dayOf(at('2026-02-01T18:00')), dayOf(at('2026-02-02T03:59')), dayOf(at('2026-02-02T04:01'))], ['2026-02-01', '2026-02-01', '2026-02-02'], 'a day ends at four in the morning');
+  same(dayKey(keyToNum('2026-03-08')), '2026-03-08', 'day keys round trip');
+  same([1, 2, 3, 4].map(i => dayOf(noonOf(keyToNum('2026-03-06') + i))), ['2026-03-07', '2026-03-08', '2026-03-09', '2026-03-10'], 'clock changes do not skip a day');
 }
 
-// ---------- store and session ----------
+// ---------- schedule ----------
+
+const T0 = Date.parse('2026-01-10T21:00');
+{
+  const s = fsrs.schedule(fsrs.newState(), fsrs.GOOD, T0);
+  near(s.stability, 3.7145, 'first Good uses the published weight', 1e-6);
+  near(fsrs.retrievability(s, s.due), 0.9, 'recall at the due date is the target', 0.01);
+  const by = [1, 2, 3, 4].map(g => fsrs.schedule(s, g, s.due).stability);
+  ok(by[0] < by[1] && by[1] < by[2] && by[2] < by[3], 'better grades mean longer memory');
+  ok(by[0] <= s.stability && fsrs.schedule(s, 1, s.due).lapses === 1, 'a lapse never helps');
+  ok(fsrs.isDue(s, s.due - 13 * 3600000), 'due at nine at night means due that morning');
+  ok(!fsrs.isDue(s, s.due - 26 * 3600000), 'and not the day before');
+
+  const exam = Date.parse('2026-01-20T23:59');
+  const caps = [0, 1, 2].map(k => dayOf(fsrs.capForExam(T0 + 40 * DAY, T0, exam, k)));
+  same(caps, ['2026-01-19', '2026-01-18', '2026-01-17'], 'the last look lands in the three days before an exam');
+  same(fsrs.capForExam(T0 + 3 * DAY, T0, exam), T0 + 3 * DAY, 'cards due sooner are left alone');
+  const eve = Date.parse('2026-01-19T20:00');
+  same(fsrs.capForExam(eve + 5 * DAY, eve, exam), eve + 5 * DAY, 'nothing is forced onto exam day itself');
+}
+
+// ---------- sessions ----------
 
 {
-  const state = load([calc1], null);
-  ok(Object.keys(state.templates).length === calc1.templates.length, 'seed deck merges in');
-
-  // lock-in refill practices the weakest seen cards
-  const t0 = Date.parse('2026-03-01T10:00:00');
-  const ids = Object.keys(state.templates).slice(0, 3);
-  for (const id of ids) {
-    state.templates[id].srs = fsrs.schedule(fsrs.newState(), fsrs.GOOD, t0);
-  }
-  const later = t0 + 86400000; // nothing due yet, so the queue starts empty
-  const lockSession = new Session({ ...state, settings: { ...state.settings, newPerDay: 0 } }, later);
-  const before = lockSession.remaining;
-  const pulled = lockSession.refill(later, 2);
-  ok(pulled === 2, 'refill pulls practice cards');
-  ok(lockSession.remaining === before + 2, 'refilled cards join the queue');
-  ok(lockSession.items.slice(-2).every(i => i.graded && i.extra), 'refills are practice, not graded');
-
-  const now = Date.parse('2026-02-01T18:00:00');
-  const q1 = buildQueue(state, now);
-  ok(q1.due.length === 0, 'nothing due before any reviews');
-  ok(q1.fresh.length === state.settings.newPerDay, 'new cards respect the daily allowance');
-
-  ok(gradeFor(false, 10000, 0, 60) === fsrs.AGAIN, 'wrong maps to again');
-  ok(gradeFor(true, 20000, 1, 60) === fsrs.HARD, 'hint maps to hard');
-  ok(gradeFor(true, 120000, 0, 60) === fsrs.HARD, 'slow maps to hard');
-  ok(gradeFor(true, 20000, 0, 60) === fsrs.EASY, 'fast maps to easy');
-  ok(gradeFor(true, 45000, 0, 60) === fsrs.GOOD, 'ordinary maps to good');
-
-  const session = new Session(state, now);
-  const total = session.remaining;
+  const s = fresh(['calc1']);
+  same(buildQueue(s, DECKS, T0).queue.length, 5, 'five new cards on day one');
+  const session = new Session(s, DECKS, T0);
   const first = session.current.entry.tpl.id;
-  session.answer(false, 30000, 0, fsrs.AGAIN, now);
-  ok(session.remaining === total, 'a miss comes back later in the session');
-  while (session.current && session.current.entry.tpl.id !== first) {
-    session.answer(true, 20000, 0, fsrs.GOOD, now);
-  }
-  ok(session.current !== null && session.current.graded, 'the miss returns as practice');
-  session.answer(true, 20000, 0, fsrs.GOOD, now);
-  while (session.current) session.answer(true, 20000, 0, fsrs.GOOD, now);
-  const s = session.summary();
-  ok(s.graded === total, 'summary counts each card once');
-  ok(state.logs.filter(l => l.practice).length === 1, 'practice reps are marked');
-  ok(state.logs.filter(l => l.n).length === total, 'first-ever grades are marked');
+  same(session.answer(false, 30000, 0, 1, T0), { leech: false, letGo: false }, 'a miss');
+  same(session.remaining, 5, 'a miss comes back this session');
+  const before = JSON.stringify([session.items.map(i => i.entry.tpl.id), s.logs.length]);
+  session.answer(true, 20000, 0, 3, T0);
+  session.undo();
+  same(JSON.stringify([session.items.map(i => i.entry.tpl.id), s.logs.length]), before, 'undo puts the queue and log back');
+  ok(!session.canUndo && session.undo() === null, 'one undo per answer');
+  while (session.current.entry.tpl.id !== first) session.answer(true, 20000, 0, 3, T0);
+  ok(session.current.graded, 'the miss returns as practice');
+  session.answer(true, 9000, 0, 3, T0);
+  ok(session.canUndo, 'practice answers can be undone too');
+  session.undo();
+  ok(session.current.entry.tpl.id === first && session.current.graded, 'and come back as practice');
+  while (session.current) session.answer(true, 9000, 0, 3, T0);
+  const sum = session.summary();
+  same([sum.answered, sum.right, sum.missed.length, sum.practice], [5, 4, 1, 1], 'summary');
+  same(buildQueue(s, DECKS, T0).queue.length, 0, 'the daily new cards are spent');
+  same(s.logs.filter(l => l.n).length, 5, 'first meetings are marked');
 
-  const q2 = buildQueue(state, now);
-  ok(q2.fresh.length === 0, 'daily new allowance is spent');
-  ok(streak(state.logs, now) === 1, 'streak starts at one');
-  ok(streak(state.logs, now + 86400000) === 1, 'streak survives until a full day is missed');
-  ok(streak(state.logs, now + 3 * 86400000) === 0, 'streak dies after a missed day');
-  ok(dayOf(now) === '2026-02-01', 'local day key');
+  // the core loop: study at nine, come back earlier the next evening
+  const next = T0 + 21 * 3600000;
+  ok(buildQueue(s, DECKS, next).due.some(e => e.tpl.id === first), 'yesterday\'s miss is waiting three hours before the exact time');
 }
-
-// ---------- share links, exam clamp, undo ----------
-
 {
-  const originals = calc1.templates.slice(0, 3);
-  const round = shareDecode(shareEncode(originals));
-  ok(JSON.stringify(round) === JSON.stringify(originals), 'share link round-trips exactly');
-  ok(round.every(t => validate(t).length === 0), 'shared cards still validate');
-  throws(() => shareDecode('not-base64!!!'), 'garbage links are rejected');
-
-  const state = load([calc1], null);
-  const now = Date.parse('2026-11-01T10:00:00');
-  const exam = Date.parse('2026-11-04T23:59:00');
-  state.settings.exams = { calc1: exam };
-  state.settings.newPerDay = 2;
-  const s1 = new Session(state, now);
-  const firstId = s1.current.entry.tpl.id;
-  s1.answer(true, 5000, 0, fsrs.EASY, now); // Easy would schedule ~2 weeks out
-  ok(state.templates[firstId].srs.due <= exam, 'nothing schedules past the exam');
-  ok(state.templates[firstId].srs.due > now, 'clamped due date stays in the future');
-
-  // undo restores memory state, log, and queue position
-  const secondId = s1.current.entry.tpl.id;
-  const logsBefore = state.logs.length;
-  s1.answer(true, 5000, 0, fsrs.GOOD, now);
-  ok(state.templates[secondId].srs.reps === 1, 'answer applied before undo');
-  ok(s1.undo(), 'undo succeeds');
-  ok(state.templates[secondId].srs.reps === 0, 'undo restores memory state');
-  ok(state.logs.length === logsBefore, 'undo removes the log entry');
-  ok(s1.current.entry.tpl.id === secondId && !s1.current.graded, 'undone card is asked again');
-  ok(!s1.undo(), 'undo works once per answer');
-
-  // a wrong answer that gets undone also removes its practice requeue
-  s1.answer(false, 5000, 0, fsrs.AGAIN, now);
-  ok(s1.items.some(i => i.graded), 'miss requeued as practice');
-  s1.undo();
-  ok(!s1.items.some(i => i.graded), 'undo removes the practice requeue');
-
-  ok(LEECH_LAPSES >= 3, 'leech threshold is not hair-trigger');
+  const s = fresh(['mech1']);
+  s.settings.newPerDay = 1;
+  const session = new Session(s, DECKS, T0);
+  let r;
+  for (let i = 0; i <= MAX_PRACTICE_MISSES; i++) r = session.answer(false, 5000, 0, 1, T0);
+  ok(r.letGo && session.remaining === 0, 'after three misses a card waits for tomorrow');
+  const over = new Session(fresh(['mech1']), DECKS, T0);
+  over.answer(true, 5000, 0, 1, T0);
+  same(over.remaining, 4, 'marking a right answer Again does not make it a miss');
 }
-
-// ---------- step cards, small sessions, readiness ----------
-
 {
-  const steps = calc1.templates.find(t => t.id === 'calc1/parts-twice');
-  ok(steps.answer.type === 'steps' && steps.answer.steps.length === 3, 'step card ships with steps');
-  ok(check(steps, draw(steps, 1), 'yes').ok, 'steps grade like self cards');
-  const broken = { ...steps, id: 'x', answer: { type: 'steps', steps: [] } };
-  ok(validate(broken).length > 0, 'empty steps list is rejected');
-
-  const state = load([calc1], null);
-  const now = Date.parse('2026-10-01T10:00:00');
-  const five = new Session(state, now, { cap: 5 });
-  ok(five.remaining === 5, 'just-five caps the queue');
-
-  for (const id of ['calc1/power-rule', 'calc1/chain-sin', 'calc1/chain-power']) {
-    state.templates[id].srs = fsrs.schedule(fsrs.newState(), fsrs.GOOD, now - 5 * 86400000);
-  }
-  const drill = new Session(state, now, { practiceSkill: 'chain rule', cap: 10 });
-  ok(drill.remaining === 2, 'drill takes only the seen cards of that skill');
-  ok(drill.items.every(i => i.graded && i.extra), 'drill reps are practice');
-  drill.answer(true, 9000, 0, fsrs.GOOD, now);
-  ok(['calc1/power-rule', 'calc1/chain-sin', 'calc1/chain-power']
-    .every(id => state.templates[id].srs.reps === 1), 'drilling never touches the schedule');
-
-  state.settings.exams = { calc1: now + 10 * 86400000 };
-  const r = examReadiness(state, now);
-  ok(r.length === 1 && r[0].deckId === 'calc1', 'readiness reports the deck with an exam');
-  ok(r[0].seen === 3 && r[0].unseen === calc1.templates.length - 3, 'readiness splits seen from untouched');
-  ok(r[0].ready > 0 && r[0].ready < 1, 'predicted exam-day recall is a probability');
-  const sooner = examReadiness({ ...state, settings: { ...state.settings, exams: { calc1: now + 86400000 } } }, now);
-  ok(sooner[0].ready > r[0].ready, 'a nearer exam predicts better recall than a farther one');
-}
-
-// ---------- interleaving ----------
-
-{
+  same([gradeFor(false, 1, 0, 60), gradeFor(true, 20000, 1, 60), gradeFor(true, 120000, 0, 60), gradeFor(true, 20000, 0, 60), gradeFor(true, 20000, 0, 60, true), gradeFor(true, 45000, 0, 60)], [1, 2, 2, 4, 3, 3], 'grades from what happened');
   const mk = (id, skill) => ({ tpl: { id, skills: [skill] } });
-  const mixed = interleave([mk(1, 'a'), mk(2, 'a'), mk(3, 'a'), mk(4, 'b'), mk(5, 'b'), mk(6, 'c')]);
-  ok(mixed.map(e => e.tpl.skills[0]).join('') === 'abcaba', 'skills round-robin instead of blocking');
-  ok(mixed.length === 6, 'interleave keeps every card');
-  ok(interleave([]).length === 0, 'interleave handles empty');
+  same(interleave([mk(1, 'a'), mk(2, 'a'), mk(3, 'a'), mk(4, 'b'), mk(5, 'b'), mk(6, 'c')]).map(e => e.tpl.skills[0]).join(''), 'abcaba', 'skills take turns');
 
-  const state = load([calc1], null);
-  const q = buildQueue(state, Date.now());
-  const firstSkills = q.fresh.map(e => e.tpl.skills[0]);
-  ok(new Set(firstSkills.slice(0, 3)).size === Math.min(3, new Set(firstSkills).size),
-    'new cards arrive mixed across skills');
+  // your own new cards are not stuck behind the built-in decks
+  const s = fresh(['calc1', 'mech1']);
+  for (let i = 0; i < 3; i++) { const c = typedCard(`q${i}`, ['a'], ['bio']); s.templates[c.id] = { tpl: c, deckId: 'bio', custom: true, suspended: false, srs: fsrs.newState(), at: 1 }; }
+  same(planNew(s, DECKS, T0).picks.map(e => e.deckId), ['bio', 'calc1', 'mech1', 'bio', 'calc1'], 'new cards take turns between decks, yours first');
+  ok(new Session(s, DECKS, T0, { deckId: 'bio' }).items.every(i => i.entry.deckId === 'bio'), 'one deck on its own');
+  same(new Session(s, DECKS, T0, { ids: Object.keys(s.templates).filter(id => id.startsWith('my/')) }).remaining, 3, 'exactly the cards just added');
+  const drill = new Session(s, DECKS, T0, { skill: 'chain rule' });
+  ok(drill.remaining === 8 && drill.items.every(i => i.graded), 'a skill drill goes round again with new numbers');
+  drill.answer(true, 5000, 0, 3, T0);
+  ok(s.logs.every(l => l.practice), 'and never touches the schedule');
+  const fixed = new Session(s, DECKS, T0, { fixed: { entry: s.templates['calc1/chain-sin'], seed: 7 } });
+  const n = s.logs.length;
+  fixed.answer(false, 5000, 0, 1, T0);
+  ok(fixed.remaining === 0 && s.logs.length === n, 'a challenge leaves no trace');
+}
+{
+  // an exam sets the pace
+  const s = fresh(['mech1']);
+  s.settings.exams = { mech1: Date.parse('2026-01-16T23:59') }; // six days out, 17 cards
+  same([planNew(s, DECKS, T0).pace.mech1, planNew(s, DECKS, T0).picks.length], [4, 5], 'pace needed to see every card in time');
+  s.settings.exams.mech1 = Date.parse('2026-01-13T23:59');
+  same(planNew(s, DECKS, T0).picks.length, 9, 'a close exam raises the daily number');
+  const session = new Session(s, DECKS, T0, { cap: 4 });
+  for (let i = 0; i < 4; i++) session.answer(true, 1000, 0, 4, T0);
+  same(planNew(s, DECKS, T0).picks.length, 5, 'and the pace holds through the day');
+  const last = Object.values(s.templates).filter(e => e.srs.reps).map(e => dayOf(e.srs.due));
+  ok(last.every(d => d >= '2026-01-11' && d <= '2026-01-12'), `everything seen comes back before the exam (${last})`);
+  const f = examForecast(s, DECKS, T0)[0];
+  ok(f.days === 3 && f.total === 17 && f.unseen === 13 && f.right > 3.5 && f.right <= 4, 'the forecast counts unseen cards as wrong');
+  const day = Date.parse('2026-01-13T09:00');
+  same(examForecast(s, DECKS, day)[0].days, 0, 'exam day is day zero');
+  same(clearPastExams(s, day), [], 'an exam today is not over');
+  const due = s.templates[session.done[0].entry.tpl.id];
+  same(clearPastExams(s, day + DAY), ['mech1'], 'an exam yesterday is');
+  ok(dayOf(due.srs.due) > '2026-01-20', 'and its cards go back to their normal dates');
+  s.settings.exams = { mech1: Date.parse('2026-01-15T23:59') };
+  rebuildSrs(s);
+  ok(dayOf(due.srs.due) <= '2026-01-14', 'setting a date pulls in cards that were already scheduled');
+  const back = previewGrades(s, s.templates['mech1/pendulum'], T0);
+  ok(back.length === 4 && back[0] === 1 && back[3] <= 4, 'days until each grade brings a card back');
 }
 
-// ---------- streak freezes ----------
+// ---------- streaks and badges ----------
 
 {
-  const day = n => Date.parse('2026-05-01T12:00:00') + n * 86400000;
-  const mkState = reviewedDays => ({
-    ...defaultState(),
-    logs: reviewedDays.map(n => ({ t: day(n), id: 'x', ok: true })),
-  });
-
-  // one missed day, one freeze banked: streak survives
-  let s = mkState([0, 1, 2, 3, 4, 5, 6]); // 7 days
-  let streakNow = streakWithFreezes(s, day(6));
-  ok(streakNow === 7, 'streak counts before freezing');
-  ok(earnFreezes(s, streakNow) === 1, 'a week banks one freeze');
-  ok(earnFreezes(s, streakNow) === 0, 'the same week does not bank twice');
-  ok(applyFreezes(s, day(8)) === 1, 'a freeze covers the missed day');
-  ok(s.gamify.freezes === 0, 'the freeze is spent');
-  ok(streakWithFreezes(s, day(8)) === 8, 'streak survives the gap (frozen day counts)');
-
-  // no freeze banked: streak dies
-  s = mkState([0, 1, 2]);
-  ok(applyFreezes(s, day(4)) === 0, 'no freeze, no rescue');
-  ok(streakWithFreezes(s, day(4)) === 0, 'streak is dead');
-
-  // gap wider than the bank: nothing is wasted
-  s = mkState([0, 1, 2, 3, 4, 5, 6]);
+  const day = n => Date.parse('2026-05-01T12:00') + n * DAY;
+  const on = days => ({ ...fresh(), logs: days.map(n => ({ t: day(n), id: 'x', ok: true, grade: 3, k: String(n) })) });
+  let s = on([0, 1, 2, 3, 4, 5, 6]);
+  same([streakNow(s, day(6)), streakNow(s, day(7)), streakNow(s, day(8))], [7, 7, 0], 'a streak lasts until a whole day is missed');
+  same([earnFreezes(s, 7), earnFreezes(s, 7)], [1, 0], 'a week earns one freeze, once');
+  same([applyFreezes(s, day(8)), s.gamify.freezes, streakNow(s, day(8))], [1, 0, 8], 'a freeze covers a missed day');
+  s = on([0, 1, 2]);
+  same([applyFreezes(s, day(4)), streakNow(s, day(4))], [0, 0], 'no freeze, no rescue');
+  s = on([0, 1, 2, 3, 4, 5, 6]);
   earnFreezes(s, 7);
-  ok(applyFreezes(s, day(11)) === 0, 'a 4-day gap is not patchable');
-  ok(s.gamify.freezes === 1, 'the freeze is kept for a survivable gap');
+  same([applyFreezes(s, day(11)), s.gamify.freezes], [0, 1], 'a freeze is not wasted on a gap it cannot cover');
+  s = on([0, 1, 2, 3]);
+  s.gamify.frozenDays = ['2026-05-02'];
+  same(longestStreak(s), 4, 'a day that is both frozen and reviewed counts once');
+  same(streakNow(on([0, 1]), Date.parse('2026-05-03T01:30')), 2, 'half past one at night still counts for the evening');
+  ok(FREEZE_CAP <= 3, 'the freeze bank stays small');
 
-  ok(FREEZE_CAP >= 1 && FREEZE_CAP <= 3, 'freeze bank stays small');
-  ok(longestStreak(mkState([0, 1, 2, 5, 6])) === 3, 'longest streak found across gaps');
+  s = fresh();
+  for (let d = 0; d < 7; d++) for (let i = 0; i < 15; i++) s.logs.push({ t: day(d) + i * 60000, id: `c${i}`, ok: true, grade: 3, k: `${d}-${i}` });
+  s.logs.push({ t: day(6), lock: 55, k: 'l' }, { t: day(6), practice: 1, id: 'dump', dump: 1, k: 'd' });
+  const got = earnedBadges(s);
+  for (const id of ['day-one', 'streak-3', 'streak-7', 'reviews-100', 'clean-sweep', 'deep-work', 'brain-dump']) ok(got.includes(id), `badge ${id}`);
+  ok(!got.includes('streak-30') && newBadges(s).length === got.length && newBadges(s).length === 0, 'badges are announced once');
+  same(new Set(BADGES.map(b => b.id)).size, BADGES.length, 'badge ids are unique');
+  same(recallRate(s), { n: 100, rate: 1 }, 'recall rate');
+  same(recallRate(on([1, 2])), null, 'recall rate waits for enough reviews');
 }
 
-// ---------- badges ----------
+// ---------- saving ----------
 
 {
-  const day = n => Date.parse('2026-05-01T12:00:00') + n * 86400000;
-  const s = defaultState();
-  for (let d = 0; d < 7; d++) {
-    for (let i = 0; i < 15; i++) s.logs.push({ t: day(d) + i * 60000, id: `c${i}`, ok: true });
-  }
-  s.logs.push({ t: day(6), lock: 55 });
-  s.logs.push({ t: day(6), practice: 1, id: 'dump', dump: 1 });
-  const { earned, fresh } = checkBadges(s, day(6), 7);
-  for (const id of ['day-one', 'streak-3', 'streak-7', 'reviews-100', 'clean-sweep', 'deep-work', 'brain-dump']) {
-    ok(earned.includes(id), `badge ${id} earned`);
-  }
-  ok(!earned.includes('streak-30'), 'unearned badges stay unearned');
-  ok(fresh.length === earned.length, 'first check reports all as new');
-  ok(checkBadges(s, day(6), 7).fresh.length === 0, 'second check reports nothing new');
-  ok(new Set(BADGES.map(b => b.id)).size === BADGES.length, 'badge ids are unique');
+  const box = {};
+  const storage = { getItem: k => box[k] ?? null, setItem: (k, v) => { box[k] = v; } };
+  let s = load(DECKS, storage);
+  save(s, storage);
+  ok(box[KEY].length < 1500, 'untouched built-in cards take no space');
+  s.settings.decksOn = ['calc1'];
+  new Session(s, DECKS, T0).answer(true, 1000, 0, 3, T0);
+  save(s, storage);
+  const again = load(DECKS, storage);
+  same(Object.values(again.templates).filter(e => e.srs.reps).length, 1, 'scheduling survives a reload');
+  ok(again.templates['calc1/power-rule'].tpl === card('calc1/power-rule'), 'card text comes from the deck file');
+
+  box[KEY] = '{broken';
+  s = load(DECKS, storage);
+  ok(s.logs.length === 0 && box[`${KEY}-unreadable`] === '{broken', 'unreadable data is set aside and not lost');
+
+  // people who used the app before decks were opt-in
+  const old = { version: 1, settings: { newPerDay: 5, decksOff: ['calc1'] }, templates: {}, logs: [{ t: T0, id: 'mech1/centripetal', grade: 3, ok: true }] };
+  s = hydrate(structuredClone(old), DECKS);
+  same(s.settings.decksOn, ['techniques', 'mech1'], 'the decks someone had on stay on, and new ones stay off');
+  ok(s.logs[0].k, 'old log rows get a key');
+  same(hydrate({ version: 1, settings: {}, templates: {}, logs: [] }, DECKS).settings.decksOn, [], 'someone who never started gets to choose');
+
+  s = fresh(['calc1']);
+  s.settings.apiKey = 'sk-ant-secret';
+  ok(!exportJSON(s).includes('sk-ant-secret'), 'backups leave the API key out');
+  ok(importJSON(exportJSON(s), DECKS).settings.decksOn[0] === 'calc1', 'backups restore');
+  throws(() => importJSON('{"a":1}', DECKS), 'other files are refused');
+  setDeckOn(s, 'mech1', true, DECKS);
+  setDeckOn(s, 'bio', false, DECKS);
+  same([deckOn(s, 'mech1', DECKS), deckOn(s, 'bio', DECKS), deckOn(s, 'other', DECKS), deckOn(s, 'em1', DECKS)], [true, false, true, false], 'switching decks on and off');
+  s.settings.deckNames.bio = '7.012 Biology';
+  same([deckLabel(s, 'bio', DECKS), deckLabel(s, 'notes', DECKS), deckLabel(s, 'em1', DECKS)], ['7.012 Biology', 'My notes', 'Electricity and magnetism'], 'every deck has its own name');
+
+  const cards = [blankCard('The [[Krebs]] cycle', ['bio']), numberCard({ text: '{v=3} é', formula: 'v', skills: ['a'] })];
+  const link = shareDecode(shareEncode(cards, '7.012'));
+  same([link.name, link.templates], ['7.012', cards], 'a deck link carries its name and cards');
+  throws(() => shareDecode('not-base64!!!'), 'broken links are refused');
+}
+
+// ---------- two copies of the app ----------
+
+{
+  const own = (s, name, at) => { const c = typedCard(name, ['a'], ['bio']); s.templates[c.id] = { tpl: c, deckId: 'notes', custom: true, suspended: false, srs: fsrs.newState(), at }; return c.id; };
+  const a = fresh(), b = fresh();
+  const x = own(a, 'from the laptop', 10);
+  b.settings.theme = 'dark';
+  b.settings.at = 99;
+  const m1 = mergeDocs(docOf(a), docOf(b)), m2 = mergeDocs(docOf(b), docOf(a));
+  same(stable(m1), stable(m2), 'merging gives the same result from either side');
+  ok(m1.cards[x] && m1.settings.theme === 'dark', 'a theme change does not erase cards added elsewhere');
+  applyDoc(b, m1, DECKS);
+  ok(b.templates[x], 'the card arrives');
+  deleteCard(b, x);
+  applyDoc(a, mergeDocs(docOf(a), docOf(b)), DECKS);
+  ok(!a.templates[x], 'a deletion spreads');
+  const entry = a.templates['calc1/power-rule'];
+  Object.assign(entry, { custom: true, at: 50, tpl: { ...entry.tpl, name: 'Mine' } });
+  applyDoc(b, mergeDocs(docOf(a), docOf(b)), DECKS);
+  same(b.templates['calc1/power-rule'].tpl.name, 'Mine', 'an edited built-in card spreads');
+  a.removed['calc1/power-rule'] = Date.now();
+  applyDoc(a, mergeDocs(docOf(a), docOf(b)), DECKS);
+  ok(a.templates['calc1/power-rule'].tpl.name === 'Power rule' && !a.templates['calc1/power-rule'].custom, 'and resetting it brings the original back');
+
+  // two tabs: a review in one, then a save from the other
+  const tab1 = fresh(['calc1']), tab2 = fresh(['calc1']);
+  new Session(tab1, DECKS, T0).answer(true, 1000, 0, 3, T0);
+  mergeTab(tab2, tab1, DECKS);
+  same([tab2.logs.length, tab2.templates['calc1/power-rule'].srs.reps], [1, 1], 'an older tab takes in what a newer one saved');
 }
 
 // ---------- sync ----------
 
 {
   const mock = await startMock();
-  const mkSync = () => {
-    let meta = {};
-    return createSync({ url: mock.url, anonKey: 'anon', meta: { load: () => meta, save: m => meta = m } });
-  };
-  const now = Date.parse('2026-09-01T19:00:00');
-
-  const applyTo = target => (doc, first) => applyStateDoc(target, doc, fsrs.newState, first);
-
-  // device A reviews three cards and pushes
-  const A = load([calc1], null);
-  const sessionA = new Session(A, now);
-  for (let i = 0; i < 3; i++) sessionA.answer(true, 20000, 0, fsrs.GOOD, now + i * 60000);
-  const syncA = mkSync();
-  ok(await syncA.signUp('p@x.edu', 'hunter22') === 'p@x.edu', 'sign up returns the user');
-  let r = await syncA.sync(A, applyTo(A));
-  ok(r.pushed === 3 && r.pulled === 0, 'first sync pushes the reviews');
-  ok(A.logs.every(l => l.synced), 'pushed logs are marked');
-
-  // device B signs in fresh and pulls everything
-  const B = load([calc1], null);
-  const syncB = mkSync();
-  ok(await syncB.signIn('p@x.edu', 'hunter22') === 'p@x.edu', 'sign in works');
-  r = await syncB.sync(B, applyTo(B));
+  const device = () => { let meta = {}; return createSync({ url: mock.url, anonKey: 'sb_publishable_x', meta: { load: () => meta, save: m => { meta = m; } } }); };
+  const A = fresh(['calc1']), B = fresh(), syncA = device(), syncB = device();
+  const session = new Session(A, DECKS, T0);
+  for (let i = 0; i < 3; i++) session.answer(true, 20000, 0, 3, T0 + i * 60000);
+  same(await syncA.signUp('p@x.edu', 'hunter22'), 'p@x.edu', 'sign up');
+  same((await syncA.sync(A, DECKS)).pushed, 3, 'reviews go up');
+  await syncB.signIn('p@x.edu', 'hunter22');
+  const r = await syncB.sync(B, DECKS);
   rebuildSrs(B);
-  ok(r.pulled === 3 && r.docNote === 'merged', 'second device pulls the history and merges the doc');
-  const cardId = A.logs[0].id;
-  ok(JSON.stringify(B.templates[cardId].srs) === JSON.stringify(A.templates[cardId].srs),
-    'replayed scheduler state matches the original exactly');
+  {
+    // a phone that already picked a deck joins the laptop's account
+    const P = fresh(['algebra']), syncP = device();
+    P.settings.newPerDay = 1;
+    A.settings.exams = { calc1: T0 + 9e8 };
+    A.settings.newPerDay = 7;
+    A.settings.at = Date.now();
+    await syncA.sync(A, DECKS);
+    P.settings.at = Date.now() + 1000;
+    await syncP.signIn('p@x.edu', 'hunter22');
+    await syncP.sync(P, DECKS);
+    same([P.settings.decksOn, P.settings.newPerDay, !!P.settings.exams.calc1], [['algebra', 'calc1'], 7, true], 'a new device adds its decks and takes the rest from the account');
+    await syncA.sync(A, DECKS);
+    same([A.settings.decksOn, A.settings.newPerDay, !!A.settings.exams.calc1], [['algebra', 'calc1'], 7, true], 'and the first device keeps everything');
+    const x = docOf(A), y = docOf(P);
+    x.settings = { ...x.settings, deckNames: { mine: 'Biology' }, at: 5 };
+    y.settings = { ...y.settings, deckNames: {}, at: 6 };
+    same(mergeDocs(x, y).settings.deckNames, { mine: 'Biology' }, 'a later change elsewhere cannot lose a deck name');
+  }
+  const id = A.logs[0].id;
+  same([r.pulled, B.settings.decksOn], [3, ['calc1']], 'and come down on a second device, with its settings');
+  same(B.templates[id].srs, A.templates[id].srs, 'memory state comes out identical');
 
-  // an idle re-sync moves nothing
-  r = await syncA.sync(A, applyTo(A));
-  ok(r.pushed === 0 && r.pulled === 0 && !r.docNote, 'idle sync moves nothing');
+  mock.calls.length = 0;
+  await syncA.sync(A, DECKS);
+  same(mock.calls.filter(c => c.startsWith('POST')), [], 'with nothing new, nothing is written');
 
-  // undo on A tombstones the review; B drops it after its next pull
-  const undoTarget = A.logs[2];
-  A.logs.splice(2, 1);
-  A.logs.push({ t: now + 5 * 60000, k: crypto.randomUUID(), tomb: undoTarget.k });
-  rebuildSrs(A);
-  await syncA.sync(A, applyTo(A));
-  r = await syncB.sync(B, applyTo(B));
-  rebuildSrs(B);
-  ok(!B.logs.some(l => l.k === undoTarget.k), 'tombstoned review disappears on the other device');
-  ok(JSON.stringify(B.templates[undoTarget.id].srs) === JSON.stringify(A.templates[undoTarget.id].srs),
-    'both devices agree after the undo');
+  // what used to lose data: cards added on one device, anything at all changed on the other
+  const c = typedCard('added on the laptop', ['a'], ['bio']);
+  A.templates[c.id] = { tpl: c, deckId: 'notes', custom: true, suspended: false, srs: fsrs.newState(), at: Date.now() };
+  await syncA.sync(A, DECKS);
+  B.settings.theme = 'dark';
+  B.settings.at = Date.now() + 1000;
+  await syncB.sync(B, DECKS);
+  await syncA.sync(A, DECKS);
+  ok(A.templates[c.id] && B.templates[c.id] && A.settings.theme === 'dark', 'both changes survive on both devices');
 
-  // custom cards travel in the state doc
-  const mkCard = (id, name) => ({
-    tpl: { id, name, skills: ['bio'], par: 25,
-      prompt: 'Water moves toward the [[saltier]] side.', params: {}, answer: { type: 'cloze' } },
-    deckId: 'notes', custom: true, suspended: false, srs: fsrs.newState(),
-  });
-  A.templates['user/osmosis'] = mkCard('user/osmosis', 'Osmosis');
-  await syncA.sync(A, applyTo(A));
-  r = await syncB.sync(B, applyTo(B));
-  ok(r.docNote === 'adopted' && B.templates['user/osmosis'], 'custom cards arrive on the other device');
+  removeLogs(A, [A.logs[2]]);
+  await syncA.sync(A, DECKS);
+  await syncB.sync(B, DECKS);
+  same(B.logs.filter(l => l.id).length, 2, 'an undone review disappears from the other device');
+  same((await syncB.sync(B, DECKS)).pulled, 0, 'and stays gone');
 
-  // both devices edit cards: the syncing device wins and says so
-  A.templates['user/osmosis'].tpl.name = 'Osmosis, renamed on A';
-  B.templates['user/osmosis'].tpl.name = 'Osmosis, renamed on B';
-  await syncA.sync(A, applyTo(A));
-  r = await syncB.sync(B, applyTo(B));
-  ok(r.docNote === 'conflict, this device won', 'doc conflict is reported');
-  r = await syncA.sync(A, applyTo(A));
-  ok(A.templates['user/osmosis'].tpl.name === 'Osmosis, renamed on B', 'the later edit spreads');
-
-  // a device with its own local cards signs in: first sync merges,
-  // deletes nothing, and its extras reach everyone
-  const C = load([calc1], null);
-  C.templates['user/diffusion'] = mkCard('user/diffusion', 'Diffusion');
-  const syncC = mkSync();
+  // a long history does not stop at the first thousand rows
+  for (let i = 0; i < 2300; i++) A.logs.push({ t: T0 + i, id: 'calc1/chain-sin', ok: true, practice: 1, k: `bulk-${i}` });
+  await syncA.sync(A, DECKS);
+  const C = fresh(), syncC = device();
   await syncC.signIn('p@x.edu', 'hunter22');
-  r = await syncC.sync(C, applyTo(C));
-  ok(r.docNote === 'merged', 'first sync merges instead of fighting');
-  ok(C.templates['user/diffusion'] && C.templates['user/osmosis'], 'first sync keeps both sides');
-  r = await syncA.sync(A, applyTo(A));
-  ok(A.templates['user/diffusion'], 'the merged extras spread to other devices');
+  await syncC.sync(C, DECKS);
+  same(C.logs.length, A.logs.length, 'a new device gets the whole history in one go');
 
-  ok(!JSON.stringify(stateDoc(A)).includes('sk-ant'), 'sanity: no key material in the doc');
-  const withKey = { ...A, settings: { ...A.settings, apiKey: 'sk-ant-secret' } };
-  ok(!JSON.stringify(stateDoc(withKey)).includes('sk-ant-secret'), 'the API key never enters the sync doc');
-
-  applyTombs(A);
-  ok(!A.logs.some(l => l.k === undoTarget.k), 'applyTombs is idempotent');
-
+  // restoring a backup onto a synced device sends its reviews again
+  syncC.restart(C);
+  ok(C.logs.every(l => !l.synced) && (await syncC.sync(C, DECKS)).pushed === C.logs.length, 'restart compares everything again');
+  A.settings.apiKey = 'sk-ant-secret';
+  ok(!stable(docOf(A)).includes('sk-ant'), 'the API key never syncs');
+  let msg = '';
+  try { await syncB.signIn('p@x.edu', 'wrong'); } catch (e) { msg = e.message; }
+  same(msg, 'Invalid login credentials', 'sign-in errors are readable');
   mock.close();
-}
 
-// ---------- strangers: prefixes, plain errors, let-go, decks, more today ----------
-
-{
-  const tpl = calc1.templates.find(t => t.id === 'calc1/power-rule');
-  const p = { a: 3, n: 4, an: 12, nm1: 3 };
-  ok(check(tpl, p, "f'(x) = 12x^3").ok, 'an "f\'(x) =" prefix is ignored');
-  ok(check(tpl, p, 'y = 12x^3').ok, 'a "y =" prefix is ignored');
-  const idk = check(tpl, p, 'idk').error;
-  ok(idk && !idk.includes('nm1') && idk.includes('in terms of x'), 'parse errors hide internals and say what to type');
-  ok(check(tpl, p, '?').error.startsWith('could not read that as math'), 'stray characters get a plain message');
-  const slope = calc1.templates.find(t => t.id === 'calc1/tangent-slope');
-  ok(check(slope, { a: 3, b: 2, m: 7 }, 'm = 7').ok, 'number answers take a prefix too');
-
-  const state = load([calc1, techniques, mech1], null);
-  const now = Date.parse('2026-11-21T10:00:00');
-  state.settings.newPerDay = 1;
-  const s1 = new Session(state, now);
-  s1.answer(false, 5000, 0, fsrs.AGAIN, now);
-  ok(s1.remaining === 1, 'first miss comes back');
-  s1.answer(false, 5000, 0, fsrs.AGAIN, now);
-  ok(s1.remaining === 1 && !s1.letGo, 'second miss comes back once more');
-  s1.answer(false, 5000, 0, fsrs.AGAIN, now);
-  ok(s1.remaining === 0 && s1.letGo, 'third miss lets the card go for the day');
-
-  const fresh = load([calc1, techniques, mech1], null);
-  fresh.settings.decksOff = ['calc1', 'techniques'];
-  const q = buildQueue(fresh, now);
-  ok(q.fresh.length === 5 && q.fresh.every(e => e.deckId === 'mech1'), 'a deck left out stays out of the queue');
-  fresh.settings.decksOff = [];
-  fresh.settings.bonusNew = { day: dayOf(now), n: 5 };
-  ok(buildQueue(fresh, now).fresh.length === 10, 'five more raises today\'s allowance');
-  ok(buildQueue(fresh, now + 86400000).fresh.length === 5, 'and only today\'s');
+  const locked = await startMock({ granted: false });
+  const s = createSync({ url: locked.url, anonKey: 'k', meta: { load: () => ({}), save: () => {} } });
+  msg = '';
+  try { await s.signUp('a@b.c', 'x'); await s.sync(fresh(), DECKS); } catch (e) { msg = e.message; }
+  ok(/permission denied/.test(msg) && /grant select/.test(SETUP_SQL), 'the setup script grants access, and its absence is reported');
+  locked.close();
 }
 
 console.log(failed ? `\n${passed} passed, ${failed} FAILED` : `all ${passed} checks passed`);
