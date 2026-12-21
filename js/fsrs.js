@@ -2,6 +2,8 @@
 // One grade per card per day reaches this file; same-day repeats are
 // practice and never touch memory state.
 
+import { DAY, dayNum, noonOf } from './time.js';
+
 export const AGAIN = 1, HARD = 2, GOOD = 3, EASY = 4;
 
 const W = [0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975,
@@ -9,7 +11,6 @@ const W = [0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975,
   0.2272, 2.8755];
 const DECAY = -0.5;
 const FACTOR = 19 / 81;
-const DAY = 86400000;
 const MAX_INTERVAL = 1095; // three years is far enough out
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -19,6 +20,12 @@ export function newState() {
 }
 
 export function isNew(s) { return s.reps === 0; }
+
+// Due any time during its day. Someone who studied at nine last night
+// should find those cards waiting at eight tonight.
+export function isDue(s, now) {
+  return !isNew(s) && dayNum(s.due) <= dayNum(now);
+}
 
 // Probability of recall after t days at stability S.
 export function retrievability(s, now) {
@@ -76,4 +83,14 @@ export function schedule(s, grade, now, retention = 0.9) {
   n.last = now;
   n.due = now + interval(n.stability, retention) * DAY;
   return n;
+}
+
+// The last look at a card before an exam lands in the three days
+// leading up to it, never on the day itself. `spread` (any whole
+// number, the same one each time for a given card) decides which of
+// the three, so a big deck does not all land on the final evening.
+export function capForExam(due, now, exam, spread = 0) {
+  const today = dayNum(now), last = dayNum(exam) - 1;
+  if (last <= today || dayNum(due) <= last) return due;
+  return noonOf(Math.max(today + 1, last - spread % 3));
 }
