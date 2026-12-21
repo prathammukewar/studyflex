@@ -5,7 +5,7 @@
 //
 // tools/build.mjs fills in the version and the list.
 
-const VERSION = 'studyflex-67b892bdde';
+const VERSION = 'studyflex-53cc0c4c58';
 const FILES = [
   'index.html',
   'manifest.webmanifest',

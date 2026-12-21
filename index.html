@@ -53,6 +53,20 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="vendor/katex.min.js"></script>
-<script type="module" src="js/app.js"></script>
+<script type="module">
+// Just after an update a browser can be holding some old files and some
+// new ones. If the app cannot start, get fresh copies and try once more.
+import('./js/app.js').then(() => history.replaceState(null, ''), async error => {
+  console.error(error);
+  if (navigator.onLine && !history.state?.retried) {
+    history.replaceState({ retried: true }, '');
+    const files = performance.getEntriesByType('resource').map(r => r.name).filter(url => url.startsWith(location.origin));
+    await Promise.allSettled([...files, location.pathname].map(url => fetch(url, { cache: 'reload' })));
+    location.reload();
+    return;
+  }
+  document.querySelector('#main').innerHTML = '<h1>StudyFlex could not start</h1><p>Your work is still saved in this browser. Check your connection and reload the page.</p>';
+});
+</script>
 </body>
 </html>

@@ -459,6 +459,18 @@ const spill = (page, sel) => page.evaluate(root => {
   return out;
 }, sel);
 
+test('recovers from a mix of old and new files', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  let asked = 0;
+  await page.route('**/js/store.js', route => (asked++ ? route.continue() : route.fulfill({ contentType: 'text/javascript', body: 'export const old = 1;' })));
+  await page.goto(HOME);
+  await page.getByText('Flashcards where the numbers change').waitFor();
+  await page.route('**/js/store.js', route => route.fulfill({ contentType: 'text/javascript', body: 'export const old = 1;' }));
+  await page.reload();
+  await page.getByText('StudyFlex could not start').waitFor(); // tries once, then says so
+});
+
 test('works offline after the first visit', async () => {
   const page = await visit('', { url: INSTALLED });
   await page.evaluate(() => navigator.serviceWorker.ready);
