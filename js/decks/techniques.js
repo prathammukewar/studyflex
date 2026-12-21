@@ -6,6 +6,7 @@
 export const deck = {
   id: 'techniques',
   name: 'How to study',
+  about: 'What the research says works',
   templates: [
     {
       id: 'techniques/retrieval-vs-rereading',
@@ -122,7 +123,7 @@ export const deck = {
       skills: ['focus'],
       par: 20,
       prompt: 'The classic pomodoro rhythm: how many minutes of focused work before each short break?',
-      answer: { type: 'text', accept: ['25', '25 minutes', 'twenty five', 'twenty-five'] },
+      answer: { type: 'text', accept: ['25', '25 minutes', '25 min', 'twenty five'] },
       hints: ['A kitchen timer shaped like a tomato.'],
       solution: 'Cirillo\'s original recipe is 25 minutes on, about 5 off, with a longer break every four rounds. The exact numbers matter less than the contract: while the timer runs, only the work exists.',
     },
@@ -174,7 +175,7 @@ export const deck = {
       prompt: 'In Karpicke and Blunt\'s 2011 study, students who did free-recall practice on a science text outperformed students who spent the time drawing [[concept maps]], on both facts and inference questions.',
       answer: { type: 'cloze' },
       hints: ['The losing technique involved boxes and arrows.'],
-      solution: 'Writing down everything you remember from a blank page beat the more elaborate-feeling activity. That result is the brain dump button on the skills page.',
+      solution: 'Writing down everything you remember from a blank page beat the more elaborate-feeling activity. That result is why there is a brain dump on the skills page.',
     },
     {
       id: 'techniques/successive-relearning',
