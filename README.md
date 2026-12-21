@@ -1,126 +1,85 @@
-# studyflex
+# StudyFlex
 
-Spaced repetition for problem solving, in the browser. Every card is a
-template: the numbers are drawn fresh on every review, so the method is the
-only thing you can memorize.
+Flashcards for subjects where you have to work something out. Each card is a
+problem with its numbers left open, so it comes back with different ones every
+time. You type the answer and the app checks the math.
 
-**Live at [prathammukewar.github.io/studyflex](https://prathammukewar.github.io/studyflex/).**
+**Use it at [prathammukewar.github.io/studyflex](https://prathammukewar.github.io/studyflex/).**
+It is free and there is no account. Your work stays in your browser.
 
-![A review card asking for the derivative of sin(4x). The typed answer 4cos(4x) is marked right, with the worked solution and the grade buttons under it](docs/session.png)
+![A review card asking for the derivative of sin(4x), answered and marked right, with the worked solution under it](docs/session.png)
 
-I built StudyFlex for myself, because ordinary flashcards fail at math in two
-specific ways. The whole app is aimed at those two.
+## Why I made it
 
-## Why this exists
+By the third time a normal flashcard asks you to integrate x·e^(2x), you
+remember the answer and skip the integration by parts. Here the same card comes
+back as x·e^(5x), so the method is the only thing worth remembering.
 
-Regular flashcards fail at math in a specific way: after the third review of
-"integrate x·e^(2x)" you are recalling the answer string, not doing
-integration by parts. Here that card is a generator. Next time it comes up as
-x·e^(5x), and the only way through is the method. Prose subjects get the same
-treatment: a cloze card can hold several marked spans and hides a different
-one each review, so the sentence never becomes a fixed prompt with a fixed
-answer. Three decks ship built in: 24 calculus generators, nine introductory
-mechanics problems, and a deck that teaches the study techniques the app is
-built on, through the app itself.
+It is also easy to grade yourself too kindly. StudyFlex checks what you typed
+and how long it took, and sets the grade from that. You can still change the
+grade before moving on.
 
-The second failure is grading yourself. "Was that easy or good?" is a
-negotiation, and the lazy answer compounds into a schedule built on wishful
-thinking. StudyFlex checks your actual answer and grades from what happened:
-wrong is again, right but slow or with a hint is hard, right and quick is
-easy. You can override before moving on, but the starting point is always
-what the clock and the checker saw. While you type a math answer, the box
-echoes back the expression the checker will read, rendered properly, so
-"did it understand my caret" is never a question.
+## What is in it
 
-## How answers are checked
+There are ten decks with 179 cards: algebra, single and multivariable calculus,
+linear algebra, differential equations, probability and statistics, mechanics,
+electricity and magnetism, chemistry, and one on how to study. Every problem
+has a hint and a worked solution. You can read one worked example per topic on
+the [practice pages](https://prathammukewar.github.io/studyflex/practice/)
+without opening the app.
 
-Typed answers are read as math, not text. 1/2, 0.5, and sqrt(2)/2 are the
-same number; 12x^3, 3·4·x^3, and 12 x³ written any way you like are the same
-function. Expressions are checked by sampling: both sides are evaluated at a
-dozen random points, with the card's parameters bound, and have to agree
-everywhere. For indefinite integrals the difference only has to be constant,
-which is how "+ C" answers work without a computer algebra system. An answer
-that fails to parse is an error message, not a miss.
+You can add your own cards from the Decks page:
 
-Scheduling is FSRS-4.5 with the published default weights. The scheduler
-sees one grade per card per day; a card you miss comes back a few problems
-later until it sticks, and those practice reps never touch memory state.
-Sessions are interleaved: the queue round-robins across skills so you never
-get a comfortable run of one problem type, because picking the method is
-the exam skill and blocked practice quietly skips it. The skills page shows
-the model's current recall probability per skill, weakest first, which is
-the list to read the week before an exam. That page also has a brain dump:
-you get three minutes and a blank page with the notes closed, and afterward
-the app shows you what the topic actually covers. Free recall like this beat concept mapping in
-Karpicke and Blunt's 2011 experiments, and it audits your memory instead of
-your feelings about it.
+- Paste notes and mark the words to hide with `[[double brackets]]`.
+- Paste a list exported from Quizlet, Anki or a spreadsheet.
+- Write one question at a time.
+- Write a problem like `A car at {v=12} m/s brakes at {a=3} m/s^2. How far does
+  it go?` with the answer `v^2/(2a)`. The numbers change on their own.
+- Have Claude draft cards from notes, a PDF or a photo, using your own Anthropic
+  API key. You pick which drafts to keep. The key stays in your browser.
 
-## Locking in
+## How it schedules
 
-Derivations get step cards: work each move on paper, reveal the reference
-step, and compare, one move at a time, then grade the whole thing
-honestly. The calculus deck ships two: integration by parts applied twice,
-and the logarithmic differentiation of x^x.
+The schedule is FSRS-4.5 with its published default weights. It estimates how
+likely you are to remember each card and brings the card back when that drops
+to 90%, which you can change in Settings. A card you miss comes back a few
+cards later until you get it. Only the first try each day counts toward the
+schedule.
 
-For low days there is a just-five button, because five cards beat zero
-cards and usually turn into more. Every skill row has a drill button that
-practices that one skill on demand without touching the schedule. And with
-an exam date set, the today page shows readiness: your predicted recall on
-exam day, per deck, computed from the memory model as if you stopped
-studying now. It is the honest number, and watching it climb is the point.
+Topics are mixed within a session, because on an exam you have to work out
+which method a problem wants. If you set an exam date on a deck, its reviews
+lead up to that day and the Today page shows how much of it you would likely
+get right if you stopped now.
 
-The lock in button puts a clock on the session: 15, 25, or 50 minutes.
-Reviews run as normal, and when the due queue runs dry with time left, the
-app pulls your weakest material back in as practice until the timer ends.
-Practice reps never touch the schedule; they are just reps. Landing a session
-earns a small storm of confetti, which is not backed by any study on
-motivation, but neither is most homework.
+## How it checks answers
 
-## Around the reviewing
+Answers are read as math. `1/2` and `0.5` are the same number, and `12x^3`,
+`3·4·x^3` and `12 x³` are the same function. To compare two functions, the app
+evaluates both at a dozen random points and they have to agree at every one.
+For an indefinite integral they may differ by a constant, so `+ C` is optional.
 
-An exam date on a deck caps the schedule: nothing in that deck gets pushed
-past the exam, so reviews bunch up as the day approaches instead of
-drifting beyond it, and the today page counts down. A wrong tap on a grade
-is not a sentence; undo (the button, or u) restores the memory state, the
-log, and the card, and asks it again. A card that keeps lapsing gets
-flagged as a leech, because a card missed four times is usually a badly
-written card, not a badly studied one. The stats page grows a review wall,
-one square per day, plus a badge shelf and your records: longest streak,
-best day. Every seven straight days banks a streak freeze (two fit in the
-bank), and a freeze quietly covers a missed day so one bad Tuesday does
-not zero a month of work. And the share button packs your cards into a URL the
-way pit packs a whole market run into a seed: send the link, they tap
-accept, no server involved.
+If the app cannot read what you typed, it says so and lets you try again. That
+never counts as a miss. If it marks something wrong and you disagree, press
+"My answer was right".
 
-A first visit asks what you are studying and starts five cards from that
-deck; the others stay out until you turn them on from the cards page. Each
-built-in deck also has a link there that opens the app with that deck ready,
-which is the thing to send a section or a study group. Nobody gets stuck on
-a card: show answer reveals the worked solution and counts as a miss, and a
-card missed three times in one session is let go until tomorrow. When
-today's new cards run out and you want more, five more is one button.
-
-The app also installs: a manifest and a service worker make it a proper
-offline app on a phone home screen, which is where the reviews actually
-happen. When deploying, bump the VERSION string in sw.js so old caches
-get swept.
+Sampling could be fooled by two different functions that happen to agree at
+every sampled point, though a real answer is very unlikely to. Proofs and long
+explanations are graded by you.
 
 ## Sync between devices
 
-Sync is optional and runs through a free Supabase project that you own; the
-app still has no server of its own. Reviews travel as append-only log rows
-and each device rebuilds its scheduler state from the merged log, so two
-devices can never fight over a card. The small cards-and-settings document
-is last write wins, and if both devices edited cards since the last sync,
-the device doing the sync keeps its version and says so.
+Sync is optional. It uses a free Supabase project that you own, so there is no
+server of mine involved.
 
-Setup, once:
-
-1. Create a project at [supabase.com](https://supabase.com) (free tier).
-2. In the SQL editor, run:
+1. Make a project at [supabase.com](https://supabase.com).
+2. Open its SQL editor, paste the script below and run it. Settings in the app
+   has a button that copies it.
+3. In StudyFlex, open Settings, then Sync between devices, and paste the project
+   URL and the publishable key (`sb_publishable_...`). Create an account there,
+   and sign in with it on your other devices.
 
 ```sql
-create table sf_logs (
+create table if not exists sf_logs (
   seq bigint generated by default as identity,
   user_id uuid not null default auth.uid() references auth.users on delete cascade,
   k text not null,
@@ -129,105 +88,96 @@ create table sf_logs (
   entry jsonb not null,
   primary key (user_id, k)
 );
-create index sf_logs_user_seq on sf_logs (user_id, seq);
-alter table sf_logs enable row level security;
-create policy "own logs" on sf_logs for all
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
-
-create table sf_state (
+create index if not exists sf_logs_user_seq on sf_logs (user_id, seq);
+create table if not exists sf_state (
   user_id uuid primary key default auth.uid() references auth.users on delete cascade,
   updated_at bigint not null,
   data jsonb not null
 );
+alter table sf_logs enable row level security;
 alter table sf_state enable row level security;
-create policy "own state" on sf_state for all
-  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "own logs" on sf_logs for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "own state" on sf_state for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+grant select, insert, update, delete on sf_logs, sf_state to authenticated;
 ```
 
-3. Paste the project URL and anon key (project settings, API) into the sync
-   panel under stats, create your account there, and sign in with the same
-   account on each device. The anon key is safe to expose; row level
-   security is what keeps accounts apart.
+The publishable key is meant to be public. The row policies in the script are
+what keep each account to its own rows. Never paste the secret key.
 
-An undone or deleted review syncs as a tombstone, so every device drops it
-instead of resurrecting it. The sign-in lives outside your exports, and
-your Claude API key never syncs.
+Reviews are stored one row each and only added to, so two devices can study at
+the same time and both histories survive. Your Anthropic key is never synced.
 
-## Getting your notes in
+## Writing cards by hand
 
-The cards page has an "add from notes" flow. Paste notes or load a text
-file, select the words worth remembering, and every marked line becomes a
-cloze card in one click; a quick-add form covers question-and-answer and
-explain-back cards. If you put an Anthropic API key in settings, a draft
-button sends the paste to Claude, which proposes cards you approve one by
-one before anything is saved. The key and your notes stay between your
-browser and Anthropic; there is no server of mine in the middle, because
-there is no server of mine at all.
+The Advanced tab on the Add cards page takes the same format the built-in decks
+use. This is the whole of one card:
 
-## Writing cards
+```js
+{
+  name: 'Chain rule, sine',
+  skills: ['chain rule', 'trig derivatives'],
+  par: 25,                                     // usual time in seconds
+  prompt: 'Differentiate. $$f(x) = \\sin({{a}}x)$$',
+  params: { a: { type: 'int', min: 2, max: 9 } },
+  answer: { type: 'expression', expr: '{{a}}cos({{a}}x)', vars: ['x'] },
+  hints: ['The outside function is sine. What is inside it?'],
+  solution: '$$f\'(x) = {{a}}\\cos({{a}}x)$$'
+}
+```
 
-Cards are small JSON templates. Parameters draw from ranges (`int`, `float`),
-lists (`pick`), or expressions over earlier parameters (`computed`), and
-`{{a}}` slots drop them into the prompt's LaTeX. Answers are a `number`, an
-`expression` with declared variables, a multiple `choice`, `steps` for
-derivations revealed one move at a time, or `self` for anything you grade
-yourself. Press ? anywhere for the keyboard map. Saving a card draws it 100 times and makes
-the reference answer pass its own checker, so a card that cannot grade
-itself never reaches a session. The card editor has a live preview and the
-full format reference.
+Math goes between dollar signs as LaTeX, and `{{a}}` puts a value into the text.
 
-Decks export and import as JSON files, and everything lives in the browser's
-local storage. Nothing leaves the page unless you turn on sync.
+| Value | What it draws |
+|---|---|
+| `{ type: 'int', min, max, ne: [0] }` | a whole number, skipping the ones in `ne` |
+| `{ type: 'float', min, max, dp }` | a decimal with `dp` places |
+| `{ type: 'pick', from: [...] }` | one item from a list |
+| `{ type: 'computed', expr: 'a*b' }` | a value worked out from the ones above it |
 
-## Run locally
+| Answer | How it is checked |
+|---|---|
+| `{ type: 'number', expr, unit, tol }` | a number, within `tol` (0.001 is one part in a thousand) |
+| `{ type: 'expression', expr, vars, upToConstant }` | a function of `vars` |
+| `{ type: 'text', accept: [...] }` | any phrasing in the list, forgiving case and small typos |
+| `{ type: 'cloze' }` | the words marked `[[like this]]` in the prompt, one spot at a time |
+| `{ type: 'choice', options: [...], correct: 0 }` | multiple choice |
+| `{ type: 'steps', steps: [...] }` | shows one step at a time, and you grade it |
+| `{ type: 'self' }` | shows the solution, and you grade it |
+
+Saving a card draws it 100 times and checks that its own answer is accepted
+each time, so a card that cannot be answered is caught before you study it.
+
+## Running it yourself
+
+It is plain HTML, CSS and JavaScript modules with nothing to install.
 
 ```
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000. Plain HTML, CSS, and ES modules; GitHub
-Pages serves the repo as-is. KaTeX is vendored so it also works offline.
+Then open http://localhost:8000.
 
-## Tests
+After changing any file the app loads, run `node tools/build.mjs`. It rewrites
+the practice pages and the file list that makes the app work offline.
 
-```
-node test/test.mjs
-```
+`node test/test.mjs` tests the scheduling, the math, the decks and sync, and
+needs only Node. `node test/ui.mjs` clicks through the app in a real browser and
+needs Playwright. Both run on GitHub after every push.
 
-The suite covers the expression parser (precedence, implicit multiplication,
-the letter-run splitter that reads "2ax" as 2·a·x), the equivalence checker,
-the FSRS schedule (grade monotonicity, lapse behavior, retention at the due
-date), the session queue, and deck integrity: every shipped card is drawn
-100 times and must pass its own check.
-
-## Layout
-
-| Path | What it is |
+| Path | What it does |
 |---|---|
-| `js/expr.js` | expression parser, evaluator, numeric equivalence |
-| `js/fsrs.js` | FSRS-4.5 scheduler |
-| `js/template.js` | parameter drawing, prompt filling, answer checking, validation |
-| `js/session.js` | review queue, measured grading, requeue-until-it-sticks |
-| `js/store.js` | localStorage persistence, streaks, export and import |
-| `js/decks/calc1.js` | the calculus seed deck |
-| `js/decks/techniques.js` | the how-to-study seed deck |
-| `js/decks/mech1.js` | the mechanics seed deck |
-| `js/ai.js` | drafting cards from notes with Claude, loaded only on use |
-| `js/gamify.js` | streak freezes, badges, records |
-| `js/sync.js` | optional sync against your own Supabase project |
-| `js/fx.js` | confetti |
-| `js/app.js` | page wiring |
-| `sw.js`, `manifest.webmanifest`, `icons/` | offline install |
-| `test/test.mjs` | the whole suite, no dependencies |
-
-## What it deliberately leaves out
-
-Sync exists but is opt-in and bring-your-own-database; there is no hosted
-backend and no account unless you make one for yourself. Sampling-based
-checking can in principle be fooled by two functions that agree at a dozen
-random points, which does not happen with answers a person would actually
-type. Proof-style cards fall back to self-grading, because checking a
-derivation is a much harder problem than checking a function.
+| `js/expr.js` | reads and compares math |
+| `js/template.js` | draws a card's numbers and checks answers |
+| `js/builder.js` | turns notes, lists and simple forms into cards |
+| `js/fsrs.js` | schedules reviews |
+| `js/session.js` | picks and orders the cards in a session |
+| `js/store.js`, `js/doc.js` | saves, backs up and merges your data |
+| `js/sync.js` | talks to Supabase |
+| `js/ai.js` | drafts cards with Claude |
+| `js/decks/` | the ready-made decks |
+| `js/ui/` | the pages |
 
 ## License
 
