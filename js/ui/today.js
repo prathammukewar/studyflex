@@ -3,6 +3,7 @@
 
 import { app, DECKS, persist, changeSettings, labelOf, pageURL } from './ctx.js';
 import { h, $, math, mathHTML, tex, copy, plural, spanText, icon, put } from './dom.js';
+import { readNumbers, rollNumbers } from './roll.js';
 import { start } from './review.js';
 import { buildQueue, planNew, activeEntries } from '../session.js';
 import { drawFresh, fill, check, referenceText, cleanAnswer, cleanNumber } from '../template.js';
@@ -49,6 +50,7 @@ function sample() {
   let which = 0, last = '';
   const box = h('div', { class: 'sheet left-3 sample' });
   const show = fresh => {
+    const same = fresh && last !== '', before = readNumbers($('.prompt', box));
     const tpl = DECKS.flatMap(d => d.templates).find(t => t.id === SAMPLES[which % SAMPLES.length]);
     const deck = DECKS.find(d => tpl.id.startsWith(`${d.id}/`));
     const drawn = drawFresh(tpl, last);
@@ -78,7 +80,8 @@ function sample() {
         h('div', { class: 'row' },
           h('button', { class: 'plain small', onclick: () => show(true) }, icon('refresh'), 'New numbers'),
           h('button', { class: 'text', onclick: () => { which++; last = ''; show(true); } }, 'Another problem')))));
-    if (fresh) $('.prompt', box).classList.add('enter');
+    if (same) rollNumbers($('.prompt', box), before);
+    else if (fresh) $('.prompt', box).classList.add('enter');
   };
   show(false);
   return box;

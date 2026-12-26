@@ -80,6 +80,12 @@ b { font-weight: 600; }
 
 /* the numbers that change, in prose and inside KaTeX */
 .ink, .katex [style*="studynum"] { color: var(--ink) !important; }
+/* one digit rolling to its new value. Clipped with clip-path, because
+   overflow: hidden would move the baseline */
+.roll { position: relative; display: inline-block; clip-path: inset(0); }
+.roll > :first-child { opacity: 0; }
+.roll-column { position: absolute; inset: 0 0 auto; user-select: none; }
+.roll-column > * { display: block; }
 
 /* ---------- frame ---------- */
 

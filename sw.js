@@ -5,7 +5,7 @@
 //
 // tools/build.mjs fills in the version and the list.
 
-const VERSION = 'studyflex-53cc0c4c58';
+const VERSION = 'studyflex-2e29a82cff';
 const FILES = [
   'index.html',
   'manifest.webmanifest',
@@ -46,6 +46,7 @@ const FILES = [
   'js/ui/decks.js',
   'js/ui/dom.js',
   'js/ui/review.js',
+  'js/ui/roll.js',
   'js/ui/settings.js',
   'js/ui/skills.js',
   'js/ui/stats.js',

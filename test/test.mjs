@@ -12,6 +12,7 @@ import { applyFreezes, streakNow, earnFreezes, longestStreak, newBadges, earnedB
 import { docOf, mergeDocs, applyDoc, stable, deleteCard, removeLogs, mergeTab } from '../js/doc.js';
 import { numberCard, parseNotes, pair, answers, blankCard, typedCard } from '../js/builder.js';
 import { createSync, SETUP_SQL } from '../js/sync.js';
+import { pairs, path } from '../js/ui/roll.js';
 import { DECKS } from '../js/decks/index.js';
 import { verifyDecks } from './decks.mjs';
 import { startMock } from './mock-supabase.mjs';
@@ -463,6 +464,16 @@ const T0 = Date.parse('2026-01-10T21:00');
   try { await s.signUp('a@b.c', 'x'); await s.sync(fresh(), DECKS); } catch (e) { msg = e.message; }
   ok(/permission denied/.test(msg) && /grant select/.test(SETUP_SQL), 'the setup script grants access, and its absence is reported');
   locked.close();
+}
+
+// ---------- rolling numbers ----------
+{
+  same(pairs('46', '18'), [[4, 1], [6, 8]], 'ones roll to ones, tens to tens');
+  same(pairs('9', '104'), [[0, 1], [0, 0], [9, 4]], 'a longer number starts its new places at 0');
+  same(pairs('120', '7'), [[0, 7]], 'a shorter one drops them');
+  same(pairs('1.5', '2.25'), [[0, 2], [1, 2], [5, 5]], 'the point is not a digit');
+  same(path(8, 1), [8, 9, 0, 1], 'columns roll upward past 9');
+  same(path(3, 3), [3], 'and stay put when the digit is the same');
 }
 
 console.log(failed ? `\n${passed} passed, ${failed} FAILED` : `all ${passed} checks passed`);

@@ -99,6 +99,31 @@ test('first visit: try a problem, pick a subject', async () => {
   ok(/5 left/.test(await text(page, '.cells')), 'five problems to start with');
 });
 
+test('new numbers roll in without moving the words, then leave no trace', async () => {
+  const page = await visit('', { reducedMotion: 'no-preference' });
+  const look = () => page.locator('.sample .prompt').evaluate(p => {
+    const copy = p.cloneNode(true);
+    copy.querySelectorAll('.roll-column').forEach(c => c.remove());
+    return { said: copy.textContent, rolling: p.querySelectorAll('.roll').length, height: p.getBoundingClientRect().height };
+  });
+  const again = button(page, 'New numbers');
+  let rolled = 0;
+  for (let i = 0; i < 6; i++) {
+    await again.click();
+    const during = await look();
+    rolled += during.rolling;
+    if (i === 2) await again.click(); // impatient
+    const middle = await look();
+    await page.waitForFunction(() => !document.querySelector('.roll'));
+    same({ ...await look(), rolling: middle.rolling }, middle, 'the same words and height before and after it lands');
+  }
+  ok(rolled > 3, `digits rolled: ${rolled}`);
+
+  const still = await visit();
+  await button(still, 'New numbers').click();
+  same(await still.locator('.roll').count(), 0, 'nothing rolls when motion is reduced');
+});
+
 test('every page passes the accessibility checks in both themes', async () => {
   for (const colorScheme of ['light', 'dark']) {
     const page = await visit('', { colorScheme });

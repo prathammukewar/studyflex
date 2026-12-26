@@ -2,6 +2,7 @@
 
 import { app, DECKS, persist, labelOf, isBuiltIn, pageURL } from './ctx.js';
 import { h, $, math, mathHTML, tex, toast, copy, icon, clockText, spanText, put } from './dom.js';
+import { readNumbers, rollNumbers } from './roll.js';
 import { Session, gradeFor, previewGrades, MAX_PRACTICE_MISSES } from '../session.js';
 import { draw, drawFresh, fill, check, referenceText, renderCloze, isProse, varies, cleanAnswer, cleanNumber } from '../template.js';
 import { parse, toTex, stripConstant } from '../expr.js';
@@ -15,6 +16,7 @@ let ui = null;     // everything about the card on screen
 let until = 0;     // when a timed session ends
 let ticker = 0;
 let friend = null; // seconds, when the problem came from someone else
+const shown = new WeakMap(); // the numbers each card had last time, by card
 
 const GRADES = ['Again', 'Hard', 'Good', 'Easy'];
 const TYPED = ['number', 'expression', 'text', 'cloze'];
@@ -156,6 +158,9 @@ function ask() {
   if (location.hash === '#today' && $('#main .review')) { // moving on inside a session
     put($('#main'), ui.node);
     ui.node.classList.add('enter');
+    const prompt = $('.prompt', ui.node), before = shown.get(entry);
+    shown.set(entry, readNumbers(prompt));
+    if (before || !isNew(entry.srs)) rollNumbers(prompt, before, { delay: 140 }); // it has been here before
     resume();
     focusFirst();
     scrollTo({ top: 0 });
