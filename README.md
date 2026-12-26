@@ -21,12 +21,14 @@ grade before moving on.
 
 ## What is in it
 
-There are ten decks with 179 cards: algebra, single and multivariable calculus,
-linear algebra, differential equations, probability and statistics, mechanics,
-electricity and magnetism, chemistry, and one on how to study. Every problem
-has a hint and a worked solution. You can read one worked example per topic on
-the [practice pages](https://prathammukewar.github.io/studyflex/practice/)
-without opening the app.
+There are fourteen decks with 250 cards: algebra, single and multivariable
+calculus, linear algebra, differential equations, probability and statistics,
+mechanics, electricity and magnetism, chemistry, four for math contests
+(counting, number theory, algebra and geometry, from AMC to AIME level), and one
+on how to study. Every problem has a hint and a worked solution. You can read
+one worked example per topic on the
+[practice pages](https://prathammukewar.github.io/studyflex/practice/) without
+opening the app.
 
 You can add your own cards from the Decks page:
 
@@ -163,7 +165,8 @@ After changing any file the app loads, run `node tools/build.mjs`. It rewrites
 the practice pages and the file list that makes the app work offline.
 
 `node test/test.mjs` tests the scheduling, the math, the decks and sync, and
-needs only Node. `node test/ui.mjs` clicks through the app in a real browser and
+needs only Node. It works out every answer in the decks a second way, and the
+contest answers by listing the cases or measuring coordinates. `node test/ui.mjs` clicks through the app in a real browser and
 needs Playwright. Both run on GitHub after every push.
 
 | Path | What it does |

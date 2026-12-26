@@ -8,6 +8,7 @@ import { DECKS } from '../js/decks/index.js';
 import { draw } from '../js/template.js';
 import { parse, evaluate } from '../js/expr.js';
 import { fill } from '../js/template.js';
+import { contest } from './contest.mjs';
 
 const { sin, cos, tan, sqrt, exp, log, PI, abs, atan } = Math;
 const D = (f, x, h = 1e-4) => (f(x - 2 * h) - 8 * f(x - h) + 8 * f(x + h) - f(x + 2 * h)) / (12 * h);
@@ -31,6 +32,7 @@ const K = 1 / (4 * PI * 8.854e-12), MU0 = 4 * PI * 1e-7, EPS0 = 8.854e-12;
 const deriv = f => ({ d: f }), anti = f => ({ anti: f });
 
 export const second = {
+  ...contest,
   'algebra/linear': p => (p.c - p.b) / p.a,
   'algebra/linear-both': p => bisect(x => p.a * x + p.b - p.c * x - p.d, -50, 50),
   'algebra/slope': p => (p.q - p.s) / (p.p - p.r),
@@ -221,8 +223,10 @@ export function verifyDecks(report) {
         const near = (got, want, tol) => Number.isFinite(got) && abs(got - want) <= tol * Math.max(abs(want), 1e-3);
         if (a.type === 'number') {
           const got = evaluate(ast, env), want = way(p);
-          // as tight as the card itself, but no looser than one percent
-          if (!near(got, want, Math.min(0.01, Math.max(a.tol ?? 0, 2e-4)))) bad = `seed ${seed}: card says ${got}, second way says ${want}`;
+          // as tight as the card itself, but no looser than one percent;
+          // a count has to match exactly
+          const tol = a.tol < 1e-6 ? 1e-9 : Math.min(0.01, Math.max(a.tol ?? 0, 2e-4));
+          if (!near(got, want, tol)) bad = `seed ${seed}: card says ${got}, second way says ${want}`;
           continue;
         }
         const y = x => evaluate(ast, { ...env, [a.vars[0]]: x });

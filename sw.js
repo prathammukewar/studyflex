@@ -5,7 +5,7 @@
 //
 // tools/build.mjs fills in the version and the list.
 
-const VERSION = 'studyflex-2e29a82cff';
+const VERSION = 'studyflex-3cc28922d2';
 const FILES = [
   'index.html',
   'manifest.webmanifest',
@@ -20,6 +20,10 @@ const FILES = [
   'js/decks/algebra.js',
   'js/decks/calc1.js',
   'js/decks/chem1.js',
+  'js/decks/contest-algebra.js',
+  'js/decks/contest-counting.js',
+  'js/decks/contest-geometry.js',
+  'js/decks/contest-number-theory.js',
   'js/decks/em1.js',
   'js/decks/index.js',
   'js/decks/linalg.js',
