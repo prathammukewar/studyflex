@@ -176,9 +176,10 @@ function proof(tpl) {
 
 export async function importDeck(file) {
   try {
-    const data = JSON.parse(await file.text());
-    if (data.version === 1 && data.logs) { toast('That is a full backup. Restore it in Settings.'); return; }
-    const list = Array.isArray(data) ? data : data.templates;
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { toast('That file is not a StudyFlex deck'); return; }
+    if (data?.version === 1 && data.logs) { toast('That is a full backup. Restore it in Settings.'); return; }
+    const list = Array.isArray(data) ? data : data?.templates;
     if (!Array.isArray(list)) throw new Error('no cards in it');
     const deck = newDeck(String(data.name || file.name.replace(/\.\w+$/, '')).slice(0, 60));
     const { added, problems } = addCards(list, deck);

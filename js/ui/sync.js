@@ -58,7 +58,7 @@ export async function sync() {
     const news = [r.pushed && `${plural(r.pushed, 'review')} sent`, r.pulled && `${r.pulled} received`].filter(Boolean).join(', ');
     say(`Synced at ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${news ? `: ${news}` : ''}.`);
   } catch (e) {
-    say(explain(e.message));
+    say(explain(e.message) || `Sync stopped: ${e.message}`);
   } finally {
     busy = false;
     if (again) { again = false; sync(); }
@@ -69,7 +69,10 @@ function explain(message) {
   if (/permission denied|42501/.test(message)) return 'The tables are there but not open to signed-in users. Run the setup SQL again in Supabase.';
   if (/sf_logs|sf_state|schema cache/.test(message)) return 'The tables are missing. Run the setup SQL in Supabase first.';
   if (/Failed to fetch|NetworkError|Load failed/.test(message)) return 'Could not reach your project. Your reviews are safe here and will sync later.';
-  return `Sync stopped: ${message}`;
+  if (message === 'timed out') return 'Your project took too long to answer. Your reviews are safe here and will sync later.';
+  if (/refresh token|JWT|not signed in/i.test(message)) return 'Your sign-in ran out. Sign out, then sign in again. Your reviews are safe here.';
+  if (/^\d{3}$/.test(message)) return 'Your project did not answer properly. Check in Supabase that it is not paused, then try again.';
+  return '';
 }
 
 // Used after restoring a backup, so everything is compared again.
@@ -128,7 +131,7 @@ export function syncPanel() {
         syncer.restart(app.state);
         draw();
         sync();
-      } catch (e) { say(e.message); }
+      } catch (e) { say(explain(e.message) || e.message); }
     };
     return [
       h('p', {}, 'Sign in with the account you want on every device. It lives in your own project.'),

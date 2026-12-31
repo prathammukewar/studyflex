@@ -299,6 +299,7 @@ summary > .icon { color: var(--muted); transition: transform 160ms var(--ease); 
 .deck-side { position: absolute; right: 16px; top: 16px; display: flex; align-items: center; gap: 16px; }
 .deck-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 0 16px 16px 44px; }
 .deck-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.deck-tools .grow { flex-basis: 240px; }
 .deck-body .list { background: none; }
 .cards > li { flex-wrap: wrap; }
 .cards .grow { flex-basis: 240px; }
@@ -361,6 +362,7 @@ summary > .icon { color: var(--muted); transition: transform 160ms var(--ease); 
 #tip { position: fixed; z-index: 30; max-width: 280px; padding: 8px 12px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 13px; line-height: 18px; pointer-events: none; }
 #toast { position: fixed; z-index: 30; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); width: max-content; max-width: min(480px, calc(100vw - 32px)); display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 15px; line-height: 20px; opacity: 0; transform: translate(-50%, 8px); visibility: hidden; transition: opacity 180ms var(--ease), transform 180ms var(--ease), visibility 180ms; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); visibility: visible; }
+#toast:not(:has(button)) { pointer-events: none; } /* a tap goes through to what is under it */
 #toast .text { color: inherit; text-decoration-color: currentColor; white-space: nowrap; }
 
 /* ---------- easier reading ---------- */
@@ -422,6 +424,27 @@ summary > .icon { color: var(--muted); transition: transform 160ms var(--ease); 
   .setting input[type="password"], .setting select { width: 100%; }
   .load { gap: 2px; }
   .topics { columns: 1; }
+}
+/* a finger needs 44px */
+@media (pointer: coarse) {
+  button, .button, input, select, .small, .text, .more summary, .math-keys button { min-height: 44px; }
+  .math-keys button, .cards .text { min-width: 44px; }
+  .cards .text { justify-content: center; }
+  .switch { min-height: 0; }
+  .switch::before { content: ""; position: absolute; inset: -11px -3px; }
+  .deck-side { top: 10px; }
+  .wordmark { padding: 10px 0; }
+  .top { padding-top: 0; }
+  footer a { padding: 12px 0; }
+}
+/* what unfolds grows open, where the browser can do it */
+@media (prefers-reduced-motion: no-preference) {
+  .deck, .more { interpolate-size: allow-keywords; }
+  .deck::details-content, .more::details-content {
+    height: 0; overflow: clip; overflow-clip-margin: 4px;
+    transition: height 200ms var(--ease), content-visibility 200ms allow-discrete;
+  }
+  .deck[open]::details-content, .more[open]::details-content { height: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

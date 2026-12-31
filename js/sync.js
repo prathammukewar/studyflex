@@ -10,6 +10,7 @@ import { docOf, mergeDocs, applyDoc, applyTombs, stable } from './doc.js';
 const CHUNK = 500;
 export const PAGE = 1000;  // Supabase returns at most this many rows per request
 const OVERLAP = 200;       // re-read a few rows, in case two devices wrote at once
+const PATIENCE = 20000;    // a request that takes longer than this is given up
 
 // Run once in the project's SQL editor. The grants matter: since May
 // 2026 Supabase no longer opens new tables to signed-in users by itself.
@@ -42,14 +43,19 @@ export function createSync({ url, anonKey, meta }) {
   let m = { session: null, lastSeq: 0, ...meta.load() };
   const saveMeta = () => meta.save(m);
 
-  async function call(path, options = {}, auth = true) {
+  async function call(...args) {
+    try { return await request(...args); }
+    catch (e) { throw e.name === 'TimeoutError' || e.name === 'AbortError' ? new Error('timed out') : e; }
+  }
+
+  async function request(path, options = {}, auth = true) {
     const headers = {
       apikey: anonKey,
       'content-type': 'application/json',
       ...(auth && m.session ? { authorization: `Bearer ${m.session.access_token}` } : {}),
       ...options.headers,
     };
-    const res = await fetch(base + path, { ...options, headers });
+    const res = await fetch(base + path, { ...options, headers, signal: AbortSignal.timeout(PATIENCE) });
     if (!res.ok) {
       let msg = `${res.status}`;
       try { const b = await res.json(); msg = b.msg || b.message || b.error_description || b.error || msg; } catch { /* keep the status */ }

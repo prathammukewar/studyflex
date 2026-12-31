@@ -36,8 +36,9 @@ export function render() {
       h('section', {}, h('h2', {}, 'Ready-made'),
         h('div', { class: 'decks' }, DECKS.map(d => deckRow(d.id, byDeck.get(d.id), d.about)))));
   };
+  let timer = 0; // wait for a pause: one letter can match every card
   const search = h('input', { type: 'search', placeholder: 'Search cards', 'aria-label': 'Search cards', autocomplete: 'off', value: query,
-    oninput: () => { query = search.value; list(); } });
+    oninput: () => { query = search.value; clearTimeout(timer); timer = setTimeout(list, 120); } });
   list();
   return h('div', { class: 'stack' },
     h('div', { class: 'row head' },

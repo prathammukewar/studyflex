@@ -263,6 +263,7 @@ test('decks: search, switch, exam date, rename, share, delete', async () => {
   await addNotes(page);
   await page.goto(`${HOME}#decks`);
   await page.getByLabel('Search cards').fill('chain rule');
+  await page.locator('.cards li').first().waitFor(); // the list waits for a pause in typing
   ok(await page.locator('.cards li').count() > 3, 'search finds built-in cards');
   await page.getByLabel('Search cards').fill('');
   const own = page.locator('.deck-row').first();
